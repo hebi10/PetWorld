@@ -190,6 +190,7 @@ fun PetWorldApp(
         careEditorType == null && (careDetailId == null || (expandedUi && tab == PrimaryTab.RECORDS))
     val hasPageHeader = ready && (showEditor || showManager || careEditorType != null ||
         (careDetailId != null && !(expandedUi && tab == PrimaryTab.RECORDS)))
+    val showWelcomeHeader = ready && current == null && !hasPageHeader
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -197,17 +198,26 @@ fun PetWorldApp(
                 if (!hasPageHeader) {
                     Row(
                         modifier = Modifier.fillMaxWidth()
-                            .padding(horizontal = PetSpacing.large, vertical = PetSpacing.small),
+                            .padding(
+                                horizontal = if (showWelcomeHeader) PetSpacing.xLarge else PetSpacing.large,
+                                vertical = PetSpacing.small,
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+                        horizontalArrangement = if (showWelcomeHeader) Arrangement.SpaceBetween
+                            else Arrangement.spacedBy(PetSpacing.small),
                     ) {
+                        if (showWelcomeHeader) {
+                            Text("PetWorld", style = MaterialTheme.typography.headlineSmall)
+                        }
                         Image(
                             painter = painterResource(id = R.drawable.petworld_brand_mark),
                             contentDescription = null,
                             colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface),
                             modifier = Modifier.size(width = 48.dp, height = 40.dp),
                         )
-                        Text("PetWorld", style = MaterialTheme.typography.titleLarge)
+                        if (!showWelcomeHeader) {
+                            Text("PetWorld", style = MaterialTheme.typography.titleLarge)
+                        }
                     }
                 }
                 if (showTabs && current != null) {
@@ -229,7 +239,9 @@ fun PetWorldApp(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (!hasPageHeader) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (!hasPageHeader && !showWelcomeHeader) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
             }
         },
         bottomBar = {
