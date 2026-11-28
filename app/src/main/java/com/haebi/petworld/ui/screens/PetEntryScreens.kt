@@ -66,15 +66,18 @@ fun PetWelcomeScreen(
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(PetSpacing.xLarge),
+            .padding(horizontal = PetSpacing.xLarge)
+            .padding(top = 18.dp, bottom = PetSpacing.xLarge),
         verticalArrangement = Arrangement.spacedBy(PetSpacing.xLarge),
     ) {
-        Text("반려동물의 하루를 함께 기록하세요", style = MaterialTheme.typography.headlineLarge)
-        Text(
-            "식사와 음수, 활동부터 건강 변화까지 반려동물별로 정리하는 개인 기록 공간입니다.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.medium)) {
+            Text("반려동물의 하루를\n함께 기록하세요", style = MaterialTheme.typography.headlineLarge)
+            Text(
+                "식사와 음수, 활동부터 건강 변화까지 반려동물별로 정리하는 개인 기록 공간입니다.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         PetPrimaryButton(
             label = "반려동물 등록",
             onClick = onStart,
