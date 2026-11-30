@@ -307,9 +307,11 @@ class PetWorldScreenCaptureTest {
     private fun assertVaccinationHistoryChecked(expected: Boolean) {
         val label = "접종 이력 확인"
         ensureVisible(label)
-        val node = checkNotNull(device.findObject(By.text(label))) { "접종 이력 항목을 찾지 못했습니다." }
-        val checkbox = generateSequence(node) { it.parent }.firstOrNull { it.isCheckable }
-        assertEquals(expected, checkNotNull(checkbox) { "접종 이력 항목의 선택 상태를 확인할 수 없습니다." }.isChecked)
+        val labeledCheckbox = By.text(label).checkable(true).checked(expected)
+        val checkboxWithLabel = By.checkable(true).checked(expected).hasDescendant(By.text(label))
+        val checkedStateVisible = device.wait(Until.hasObject(labeledCheckbox), 2_000L) ||
+            device.wait(Until.hasObject(checkboxWithLabel), 6_000L)
+        check(checkedStateVisible) { "접종 이력 항목의 선택 상태가 예상과 다릅니다: $expected" }
     }
 
     private fun seed() = runBlocking {
