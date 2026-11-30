@@ -3,10 +3,15 @@ package com.haebi.petworld.data.backup
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import com.haebi.petworld.data.AdoptionChecklist
+import com.haebi.petworld.data.CareType
+import com.haebi.petworld.data.EliminationKind
+import com.haebi.petworld.data.StoolCondition
 import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
+import com.haebi.petworld.data.validationError
 import com.haebi.petworld.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -18,6 +23,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.time.LocalDate
 import java.util.zip.ZipInputStream
 
 /**
@@ -114,7 +120,8 @@ class PetWorldBackupRestorer(
             "백업 데이터 또는 검증 정보가 없습니다."
         }
         val manifest = JSONObject(files.getValue("manifest.json").readText(Charsets.UTF_8))
-        require(manifest.getInt("formatVersion") == 1 && manifest.getInt("schemaVersion") == 2) {
+        val schemaVersion = manifest.getInt("schemaVersion")
+        require(manifest.getInt("formatVersion") == 1 && schemaVersion in 2..BACKUP_SCHEMA_VERSION) {
             "지원하지 않는 백업 형식입니다."
         }
         val indexed = mutableSetOf<String>()
@@ -142,7 +149,7 @@ class PetWorldBackupRestorer(
         require(indexed == files.keys.minus("manifest.json")) { "검증되지 않은 백업 항목이 있습니다." }
 
         val data = JSONObject(files.getValue("data.json").readText(Charsets.UTF_8))
-        require(data.getInt("schemaVersion") == 2) { "지원하지 않는 데이터 버전입니다." }
+        require(data.getInt("schemaVersion") == schemaVersion) { "백업과 데이터 버전이 일치하지 않습니다." }
         val pets = data.getJSONArray("pets").toObjects { toPet() }
         val entries = data.getJSONArray("careEntries").toObjects { toCare() }
         val ids = pets.map { it.id }
@@ -252,43 +259,74 @@ class PetWorldBackupRestorer(
     private fun <T> JSONArray.toObjects(block: JSONObject.() -> T): List<T> =
         (0 until length()).map { getJSONObject(it).block() }
 
-    private fun JSONObject.toPet(): PetEntity = PetEntity(
-        id = requiredString("id"),
-        name = requiredString("name"),
-        species = requiredString("species"),
-        breed = requiredString("breed"),
-        birthday = nullableString("birthday"),
-        estimatedAgeYears = nullableInt("estimatedAgeYears"),
-        sex = requiredString("sex"),
-        neuterStatus = requiredString("neuterStatus"),
-        notes = requiredString("notes"),
-        photoFile = nullableString("photoFile"),
-        isArchived = getBoolean("isArchived"),
-        createdAt = getLong("createdAt"),
-        updatedAt = getLong("updatedAt"),
-    )
+    private fun JSONObject.toPet(): PetEntity {
+        val rawDate = nullableString("nextVaccinationDate")
+        val nextDate = rawDate?.let {
+            runCatching { LocalDate.parse(it) }.getOrElse { error("백업에 올바르지 않은 접종 날짜가 있습니다.") }
+        }
+        val checklist = AdoptionChecklist(
+            vaccinationHistoryChecked = has("vaccinationHistoryChecked") && getBoolean("vaccinationHistoryChecked"),
+            nextVaccinationDate = nextDate,
+            firstCheckupBooked = has("firstCheckupBooked") && getBoolean("firstCheckupBooked"),
+            clinicName = nullableString("clinicName").orEmpty(),
+            clinicPhone = nullableString("clinicPhone").orEmpty(),
+        )
+        require(checklist.validationError() == null) { "백업에 올바르지 않은 입양 체크리스트가 있습니다." }
+        return PetEntity(
+            id = requiredString("id"),
+            name = requiredString("name"),
+            species = requiredString("species"),
+            breed = requiredString("breed"),
+            birthday = nullableString("birthday"),
+            estimatedAgeYears = nullableInt("estimatedAgeYears"),
+            sex = requiredString("sex"),
+            neuterStatus = requiredString("neuterStatus"),
+            notes = requiredString("notes"),
+            photoFile = nullableString("photoFile"),
+            isArchived = getBoolean("isArchived"),
+            createdAt = getLong("createdAt"),
+            updatedAt = getLong("updatedAt"),
+            vaccinationHistoryChecked = checklist.vaccinationHistoryChecked,
+            nextVaccinationDate = nextDate?.toString(),
+            firstCheckupBooked = checklist.firstCheckupBooked,
+            clinicName = checklist.clinicName,
+            clinicPhone = checklist.clinicPhone,
+        )
+    }
 
-    private fun JSONObject.toCare(): CareEntity = CareEntity(
-        id = requiredString("id"),
-        petId = requiredString("petId"),
-        type = requiredString("type"),
-        occurredAt = getLong("occurredAt"),
-        timezoneId = requiredString("timezoneId"),
-        foodKind = nullableString("foodKind"),
-        foodProductName = nullableString("foodProductName"),
-        foodServedMilli = nullableLong("foodServedMilli"),
-        foodConsumedMilli = nullableLong("foodConsumedMilli"),
-        foodUnit = nullableString("foodUnit"),
-        waterMl = nullableLong("waterMl"),
-        eliminationKind = nullableString("eliminationKind"),
-        eliminationCount = nullableInt("eliminationCount"),
-        activityKind = nullableString("activityKind"),
-        activityMinutes = nullableInt("activityMinutes"),
-        weightGrams = nullableLong("weightGrams"),
-        weightInputUnit = nullableString("weightInputUnit"),
-        photoFile = nullableString("photoFile"),
-        note = requiredString("note"),
-        createdAt = getLong("createdAt"),
-        updatedAt = getLong("updatedAt"),
-    )
+    private fun JSONObject.toCare(): CareEntity {
+        val type = requiredString("type")
+        val kind = nullableString("eliminationKind")
+        val stoolCondition = nullableString("stoolCondition")
+        if (stoolCondition != null) {
+            require(
+                type == CareType.ELIMINATION.name && kind == EliminationKind.STOOL.name &&
+                    StoolCondition.entries.any { it.name == stoolCondition }
+            ) { "백업에 올바르지 않은 대변 상태가 있습니다." }
+        }
+        return CareEntity(
+            id = requiredString("id"),
+            petId = requiredString("petId"),
+            type = type,
+            occurredAt = getLong("occurredAt"),
+            timezoneId = requiredString("timezoneId"),
+            foodKind = nullableString("foodKind"),
+            foodProductName = nullableString("foodProductName"),
+            foodServedMilli = nullableLong("foodServedMilli"),
+            foodConsumedMilli = nullableLong("foodConsumedMilli"),
+            foodUnit = nullableString("foodUnit"),
+            waterMl = nullableLong("waterMl"),
+            eliminationKind = kind,
+            eliminationCount = nullableInt("eliminationCount"),
+            activityKind = nullableString("activityKind"),
+            activityMinutes = nullableInt("activityMinutes"),
+            weightGrams = nullableLong("weightGrams"),
+            weightInputUnit = nullableString("weightInputUnit"),
+            photoFile = nullableString("photoFile"),
+            note = requiredString("note"),
+            createdAt = getLong("createdAt"),
+            updatedAt = getLong("updatedAt"),
+            stoolCondition = stoolCondition,
+        )
+    }
 }

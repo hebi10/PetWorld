@@ -64,6 +64,7 @@ import com.haebi.petworld.PetUiState
 import com.haebi.petworld.CareFeedState
 import com.haebi.petworld.CareReadScope
 import com.haebi.petworld.R
+import com.haebi.petworld.data.AdoptionChecklist
 import com.haebi.petworld.data.CareDraft
 import com.haebi.petworld.data.CareHistoryPage
 import com.haebi.petworld.data.CareHistoryRequest
@@ -118,6 +119,7 @@ fun PetWorldApp(
     onThemeModeChange: (ThemeMode) -> Unit,
     onSelectPet: (String) -> Unit,
     onSavePet: suspend (PetDraft) -> Result<PetProfile>,
+    onSaveAdoptionChecklist: suspend (String, AdoptionChecklist) -> Result<Unit>,
     onArchivedChange: suspend (String, Boolean) -> Result<Unit>,
     onDeletePet: suspend (String) -> Result<Unit>,
     onRetry: () -> Unit,
@@ -477,6 +479,7 @@ fun PetWorldApp(
                                 onQuickAdd = { choosingCareType = true },
                                 onViewRecord = { careDetailId = it },
                                 onViewType = ::openFilteredRecords,
+                                onSaveChecklist = { onSaveAdoptionChecklist(current.id, it) },
                                 expandedLayout = expandedUi,
                             )
                             PrimaryTab.RECORDS -> Unit

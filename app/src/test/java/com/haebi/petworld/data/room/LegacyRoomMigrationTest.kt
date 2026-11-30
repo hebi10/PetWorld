@@ -1,13 +1,16 @@
 package com.haebi.petworld.data.room
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -65,17 +68,21 @@ class LegacyRoomMigrationTest {
             )
             legacy.version = 1
         }
+    }
+
+    private fun openRoom() {
         database = Room.databaseBuilder(context, PetWorldDatabase::class.java, name)
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
     }
 
     @After fun cleanUp() {
-        database.close()
+        if (::database.isInitialized) database.close()
         context.deleteDatabase(name)
     }
 
     @Test fun existingProfilesSurviveAndRoomCanAddCareRecords() = runBlocking {
+        openRoom()
         val pets = database.petDao().list()
         assertEquals(2, pets.size)
         val cat = pets.first { it.id == "cat-1" }
@@ -83,6 +90,7 @@ class LegacyRoomMigrationTest {
         assertEquals("pet_test.jpg", cat.photoFile)
         assertEquals(4, cat.estimatedAgeYears)
         assertFalse(cat.isArchived)
+        assertSetupDefaults(cat)
         assertTrue(pets.first { it.id == "dog-2" }.isArchived)
 
         database.careDao().insert(
@@ -106,11 +114,67 @@ class LegacyRoomMigrationTest {
     }
 
     @Test fun profileUpdateDoesNotDiscardOriginalUuidOrPhoto() = runBlocking {
+        openRoom()
         val cat = database.petDao().find("cat-1")!!
         assertEquals(1, database.petDao().update(cat.copy(name = "나비 수정")))
         val updated = database.petDao().find("cat-1")!!
         assertEquals("나비 수정", updated.name)
         assertEquals("pet_test.jpg", updated.photoFile)
         assertEquals("cat-1", updated.id)
+    }
+
+    @Test fun v2CareRecordAndPhotoReferencesSurviveMigration() = runBlocking {
+        seedV2CareRecord()
+        openRoom()
+
+        val cat = requireNotNull(database.petDao().find("cat-1"))
+        assertEquals("pet_test.jpg", cat.photoFile)
+        assertSetupDefaults(cat)
+
+        val record = requireNotNull(database.careDao().find("care-v2"))
+        assertEquals("cat-1", record.petId)
+        assertEquals("ELIMINATION", record.type)
+        assertEquals(1_700_000_000_000L, record.occurredAt)
+        assertEquals("Asia/Seoul", record.timezoneId)
+        assertEquals("STOOL", record.eliminationKind)
+        assertEquals(2, record.eliminationCount)
+        assertEquals("care_test.jpg", record.photoFile)
+        assertEquals("배변 메모", record.note)
+        assertNull(record.stoolCondition)
+    }
+
+    private fun seedV2CareRecord() {
+        val configuration = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name)
+            .callback(object : SupportSQLiteOpenHelper.Callback(2) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    error("Expected the existing v1 database")
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                    check(oldVersion == 1 && newVersion == 2)
+                    MIGRATION_1_2.migrate(db)
+                }
+            })
+            .build()
+        FrameworkSQLiteOpenHelperFactory().create(configuration).use { legacy ->
+            legacy.writableDatabase.execSQL(
+                """INSERT INTO care_entries (
+                    id, pet_id, type, occurred_at, timezone_id, elimination_kind,
+                    elimination_count, photo_file, note, created_at, updated_at
+                   ) VALUES (
+                    'care-v2', 'cat-1', 'ELIMINATION', 1700000000000, 'Asia/Seoul', 'STOOL',
+                    2, 'care_test.jpg', '배변 메모', 300, 400
+                   )""".trimIndent()
+            )
+        }
+    }
+
+    private fun assertSetupDefaults(pet: PetEntity) {
+        assertFalse(pet.vaccinationHistoryChecked)
+        assertNull(pet.nextVaccinationDate)
+        assertFalse(pet.firstCheckupBooked)
+        assertEquals("", pet.clinicName)
+        assertEquals("", pet.clinicPhone)
     }
 }

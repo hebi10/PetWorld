@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
                             onThemeModeChange = viewModel::setThemeMode,
                             onSelectPet = viewModel::selectPet,
                             onSavePet = viewModel::savePet,
+                            onSaveAdoptionChecklist = viewModel::saveAdoptionChecklist,
                             onArchivedChange = viewModel::setArchived,
                             onDeletePet = viewModel::deletePet,
                             onRetry = viewModel::refreshPets,

@@ -18,7 +18,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-/** Matches the legacy 1-C `pets` table exactly, including defaults and index order. */
+/** The core profile fields retain the legacy column names and defaults. */
 @Entity(
     tableName = "pets",
     indices = [Index(
@@ -41,6 +41,11 @@ data class PetEntity(
     @ColumnInfo(name = "is_archived", defaultValue = "0") val isArchived: Boolean,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "vaccination_history_checked", defaultValue = "0") val vaccinationHistoryChecked: Boolean = false,
+    @ColumnInfo(name = "next_vaccination_date") val nextVaccinationDate: String? = null,
+    @ColumnInfo(name = "first_checkup_booked", defaultValue = "0") val firstCheckupBooked: Boolean = false,
+    @ColumnInfo(name = "clinic_name", defaultValue = "''") val clinicName: String = "",
+    @ColumnInfo(name = "clinic_phone", defaultValue = "''") val clinicPhone: String = "",
 )
 
 @Entity(
@@ -78,6 +83,7 @@ data class CareEntity(
     val note: String,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "stool_condition") val stoolCondition: String? = null,
 )
 
 @Dao
@@ -216,9 +222,20 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE pets ADD COLUMN vaccination_history_checked INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE pets ADD COLUMN next_vaccination_date TEXT")
+        db.execSQL("ALTER TABLE pets ADD COLUMN first_checkup_booked INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE pets ADD COLUMN clinic_name TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE pets ADD COLUMN clinic_phone TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE care_entries ADD COLUMN stool_condition TEXT")
+    }
+}
+
 @Database(
     entities = [PetEntity::class, CareEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class PetWorldDatabase : RoomDatabase() {
@@ -236,7 +253,7 @@ abstract class PetWorldDatabase : RoomDatabase() {
                     PetWorldDatabase::class.java,
                     DATABASE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

@@ -52,6 +52,7 @@ import com.haebi.petworld.data.FoodKind
 import com.haebi.petworld.data.PetProfile
 import com.haebi.petworld.data.PetPhotoStore
 import com.haebi.petworld.data.PortionUnit
+import com.haebi.petworld.data.StoolCondition
 import com.haebi.petworld.data.WeightUnit
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.toDraft
@@ -219,6 +220,9 @@ fun CareRecordEditor(
     var eliminationKind by rememberSaveable(pet.id, type, existing?.id) {
         mutableStateOf(original.eliminationKind)
     }
+    var stoolCondition by rememberSaveable(pet.id, type, existing?.id) {
+        mutableStateOf(original.stoolCondition)
+    }
     var activityKind by rememberSaveable(pet.id, type, existing?.id) {
         mutableStateOf(original.activityKind)
     }
@@ -242,6 +246,7 @@ fun CareRecordEditor(
         runCatching { ZoneId.of(original.timezoneId) }.getOrDefault(ZoneId.systemDefault())
     }
 
+    val isStool = type == CareType.ELIMINATION && eliminationKind == EliminationKind.STOOL
     val draft = CareDraft(
         id = original.id,
         petId = pet.id,
@@ -255,6 +260,7 @@ fun CareRecordEditor(
         foodUnit = foodUnit,
         waterMeasured = measured,
         eliminationKind = eliminationKind,
+        stoolCondition = stoolCondition.takeIf { isStool },
         activityKind = activityKind,
         weightUnit = weightUnit,
         note = note,
@@ -338,8 +344,10 @@ fun CareRecordEditor(
                         }
                     }
                     CareType.ELIMINATION -> {
-                        ChoiceRow("종류", eliminationKind, EliminationKind.entries,
-                            { it.label }) { eliminationKind = it }
+                        ChoiceRow("종류", eliminationKind, EliminationKind.entries, { it.label }) { kind ->
+                            eliminationKind = kind
+                            if (kind != EliminationKind.STOOL) stoolCondition = null
+                        }
                         CareFormTextField(
                             value = amount,
                             onValueChange = { amount = it.take(3) },
@@ -347,6 +355,21 @@ fun CareRecordEditor(
                             keyboardType = KeyboardType.Number,
                             suffixText = "회",
                         )
+                        if (isStool) {
+                            PetFormOptions<StoolCondition?>(
+                                title = "대변 상태 (선택)",
+                                options = StoolCondition.entries,
+                                selected = stoolCondition,
+                                label = { it?.label.orEmpty() },
+                                enabled = !saving,
+                                onSelect = { stoolCondition = it },
+                            )
+                            if (stoolCondition != null) {
+                                TextButton(onClick = { stoolCondition = null }, enabled = !saving) {
+                                    Text("선택 해제")
+                                }
+                            }
+                        }
                         CareEliminationPhotoField(
                             photoStore = photoStore,
                             photoFile = existing?.photoFile,

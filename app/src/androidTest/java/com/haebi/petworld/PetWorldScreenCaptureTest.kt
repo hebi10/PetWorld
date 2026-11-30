@@ -25,12 +25,17 @@ import com.haebi.petworld.data.toEntity
 import com.haebi.petworld.ui.theme.ThemeMode
 import com.haebi.petworld.ui.theme.PetSpacing
 import com.haebi.petworld.ui.theme.useExpandedPetLayout
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -249,13 +254,62 @@ class PetWorldScreenCaptureTest {
                 tap("취소")
             }
         }
-        runBlocking {
-            database.petDao().deleteAll()
-            preferences.selectPet(null)
-            preferences.setThemeMode(ThemeMode.SYSTEM)
+        try {
+            verifyCareHomeChecklist()
+        } finally {
+            runBlocking {
+                database.petDao().deleteAll()
+                preferences.selectPet(null)
+                preferences.setThemeMode(ThemeMode.SYSTEM)
+            }
         }
         assertTrue(File(root, "light/S03-home.png").isFile)
         assertTrue(File(root, "dark/S30-settings.png").isFile)
+    }
+
+    private fun verifyCareHomeChecklist() {
+        val water = runBlocking {
+            database.careDao().historyFirst("cat", CareType.WATER.name, limit = 1).single()
+        }
+        val recordedAt = Instant.ofEpochMilli(water.occurredAt).atZone(ZoneId.of(water.timezoneId))
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.KOREAN))
+        val diagnostics = File(root, "diagnostics").apply { mkdirs() }
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            mustSee("나비의 하루")
+            ensureVisible("마지막 $recordedAt")
+            assertVaccinationHistoryChecked(false)
+            tap("접종 이력 확인")
+            runBlocking {
+                withTimeout(8_000L) {
+                    while (database.petDao().find("cat")?.vaccinationHistoryChecked != true) {
+                        delay(50L)
+                    }
+                }
+                assertEquals(false, database.petDao().find("dog")?.vaccinationHistoryChecked)
+            }
+
+            scrollToTop()
+            openPetSwitcher(diagnostics, "care-home-switch-to-dog")
+            tap("초코")
+            mustSee("초코의 하루")
+            ensureVisible("아직 입력한 기록이 없습니다")
+            assertVaccinationHistoryChecked(false)
+
+            scrollToTop()
+            openPetSwitcher(diagnostics, "care-home-switch-to-cat")
+            tap("나비")
+            mustSee("나비의 하루")
+            assertVaccinationHistoryChecked(true)
+        }
+    }
+
+    private fun assertVaccinationHistoryChecked(expected: Boolean) {
+        val label = "접종 이력 확인"
+        ensureVisible(label)
+        val node = checkNotNull(device.findObject(By.text(label))) { "접종 이력 항목을 찾지 못했습니다." }
+        val checkbox = generateSequence(node) { it.parent }.firstOrNull { it.isCheckable }
+        assertEquals(expected, checkNotNull(checkbox) { "접종 이력 항목의 선택 상태를 확인할 수 없습니다." }.isChecked)
     }
 
     private fun seed() = runBlocking {
