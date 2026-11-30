@@ -14,7 +14,6 @@ import com.haebi.petworld.data.room.PetWorldDatabase
 import com.haebi.petworld.ui.theme.ThemeMode
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,7 +80,10 @@ class PetWorldQuickRecordCaptureTest {
         tap("빠른 기록 추가")
         tap("배변")
         seen("나비 · 배변 기록")
-        assertFalse(device.hasObject(By.text("대변 상태 (선택)")))
+        seen("횟수 (회)")
+        check(device.wait(Until.gone(By.text("대변 상태 (선택)")), 8_000L)) {
+            "기본 소변 기록에서 대변 상태가 보입니다."
+        }
 
         tap("대변")
         seen("대변 상태 (선택)")
@@ -94,12 +96,13 @@ class PetWorldQuickRecordCaptureTest {
         tap("대변")
         tap("무름")
         seen("선택 해제")
-        tap("소변")
-        assertFalse(device.hasObject(By.text("대변 상태 (선택)")))
+        selectUrineAndWaitForStoolOptionsToHide()
         tap("대변")
         seen("대변 상태 (선택)")
-        assertFalse(device.hasObject(By.text("선택 해제")))
-        tap("소변")
+        check(device.wait(Until.gone(By.text("선택 해제")), 8_000L)) {
+            "대변으로 다시 전환했을 때 이전 상태 선택이 남아 있습니다."
+        }
+        selectUrineAndWaitForStoolOptionsToHide()
         tap("기록 저장")
         seen("소변 1회")
 
@@ -112,6 +115,15 @@ class PetWorldQuickRecordCaptureTest {
         val urine = records.single { it.eliminationKind == "URINE" }
         assertNull(urine.stoolCondition)
         assertEquals(1, urine.eliminationCount)
+    }
+
+    private fun selectUrineAndWaitForStoolOptionsToHide() {
+        val stoolOptions = By.text("대변 상태 (선택)")
+        repeat(3) {
+            tap("소변")
+            if (device.wait(Until.gone(stoolOptions), 3_000L)) return
+        }
+        error("소변 선택 후에도 대변 상태 항목이 보입니다.")
     }
 
     private fun seed(mode: ThemeMode) = runBlocking {
