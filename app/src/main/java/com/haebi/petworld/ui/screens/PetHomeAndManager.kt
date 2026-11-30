@@ -32,7 +32,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.haebi.petworld.data.AdoptionChecklist
 import com.haebi.petworld.data.CareType
+import com.haebi.petworld.data.latestCareByType
 import com.haebi.petworld.data.localDate
 import com.haebi.petworld.data.summarizeCare
 import com.haebi.petworld.data.room.CareEntity
@@ -62,11 +64,14 @@ fun PetHomeScreen(
     onQuickAdd: () -> Unit,
     onViewRecord: (String) -> Unit,
     onViewType: (CareType) -> Unit,
+    onSaveChecklist: suspend (AdoptionChecklist) -> Result<Unit>,
     expandedLayout: Boolean = false,
 ) {
     val day = LocalDate.now()
     val todayLabel = day.format(DateTimeFormatter.ofPattern("M월 d일 EEEE", Locale.KOREAN))
-    val todayRecords = records.filter { it.localDate() == day }
+    val petRecords = remember(records, selected.id) { records.filter { it.petId == selected.id } }
+    val todayRecords = remember(petRecords, day) { petRecords.filter { it.localDate() == day } }
+    val latestByType = remember(petRecords, selected.id) { latestCareByType(petRecords, selected.id) }
     val compactLayout = useCompactPetLayout(
         LocalConfiguration.current.screenWidthDp,
         LocalDensity.current.fontScale,
@@ -84,16 +89,18 @@ fun PetHomeScreen(
                 verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
             ) {
                 PetHomeIntro(selected, photoStore, todayLabel, compactLayout, onEdit)
-                PetHomeDailySummary(todayRecords, summaryColumnCount, onQuickAdd, onViewType)
+                PetHomeDailySummary(todayRecords, latestByType, summaryColumnCount, onQuickAdd, onViewType)
+                PetAdoptionChecklistCard(selected.id, selected.adoptionChecklist, onSaveChecklist)
             }
             Column(modifier = Modifier.weight(1f)) {
-                PetHomeRecentRecords(records, onViewRecord)
+                PetHomeRecentRecords(petRecords, onViewRecord)
             }
         }
     } else {
         PetHomeIntro(selected, photoStore, todayLabel, compactLayout, onEdit)
-        PetHomeDailySummary(todayRecords, summaryColumnCount, onQuickAdd, onViewType)
-        PetHomeRecentRecords(records, onViewRecord)
+        PetHomeDailySummary(todayRecords, latestByType, summaryColumnCount, onQuickAdd, onViewType)
+        PetAdoptionChecklistCard(selected.id, selected.adoptionChecklist, onSaveChecklist)
+        PetHomeRecentRecords(petRecords, onViewRecord)
     }
 }
 
@@ -189,6 +196,7 @@ private fun PetHomeIntro(
 @Composable
 private fun PetHomeDailySummary(
     todayRecords: List<CareEntity>,
+    latestByType: Map<String, CareEntity>,
     summaryColumnCount: Int,
     onQuickAdd: () -> Unit,
     onViewType: (CareType) -> Unit,
@@ -244,9 +252,14 @@ private fun PetHomeDailySummary(
                                 summarizeCare(type, todayRecords),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
+                            latestByType[type.name]?.let { record ->
+                                Text(
+                                    "마지막 ${record.displayDateTime()}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                     repeat(summaryColumnCount - rowItems.size) {

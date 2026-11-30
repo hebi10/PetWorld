@@ -24,6 +24,8 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+internal const val BACKUP_SCHEMA_VERSION = 3
+
 /**
  * Creates a password-encrypted logical Room snapshot with referenced photos and settings.
  * There is no plaintext archive on disk; the ZIP stream is encrypted as it is produced.
@@ -56,7 +58,7 @@ class PetWorldBackupExporter(
         val themeMode = preferences.themeMode.first().name
         val selectedPetId = preferences.selectedPetId.first()
         val payload = JSONObject().apply {
-            put("schemaVersion", 2)
+            put("schemaVersion", BACKUP_SCHEMA_VERSION)
             put("pets", JSONArray().apply { pets.forEach { put(petJson(it)) } })
             put("careEntries", JSONArray().apply { entries.forEach { put(careJson(it)) } })
             put("settings", JSONObject().apply {
@@ -129,7 +131,7 @@ class PetWorldBackupExporter(
             }
             val manifest = JSONObject().apply {
                 put("formatVersion", 1)
-                put("schemaVersion", 2)
+                put("schemaVersion", BACKUP_SCHEMA_VERSION)
                 put("createdAt", System.currentTimeMillis())
                 put("files", items)
             }.toString().toByteArray(Charsets.UTF_8)
@@ -155,6 +157,11 @@ class PetWorldBackupExporter(
             putValue("notes", value.notes)
             putValue("photoFile", value.photoFile)
             putValue("isArchived", value.isArchived)
+            putValue("vaccinationHistoryChecked", value.vaccinationHistoryChecked)
+            putValue("nextVaccinationDate", value.nextVaccinationDate)
+            putValue("firstCheckupBooked", value.firstCheckupBooked)
+            putValue("clinicName", value.clinicName)
+            putValue("clinicPhone", value.clinicPhone)
             putValue("createdAt", value.createdAt)
             putValue("updatedAt", value.updatedAt)
     }
@@ -173,6 +180,7 @@ class PetWorldBackupExporter(
             putValue("waterMl", value.waterMl)
             putValue("eliminationKind", value.eliminationKind)
             putValue("eliminationCount", value.eliminationCount)
+            putValue("stoolCondition", value.stoolCondition)
             putValue("activityKind", value.activityKind)
             putValue("activityMinutes", value.activityMinutes)
             putValue("weightGrams", value.weightGrams)

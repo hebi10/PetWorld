@@ -13,6 +13,9 @@ import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
 import com.haebi.petworld.ui.theme.ThemeMode
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +28,7 @@ class PetWorldQuickRecordCaptureTest {
     private val database = PetWorldDatabase.get(context)
     private val preferences = ThemePreferences(context)
     private val root = File(context.getExternalFilesDir(null), "ui05-captures")
+    private val petId = "ui05-cat"
 
     @Test fun quickRecordTwoColumnOptionsAndNavigation() {
         root.deleteRecursively()
@@ -57,6 +61,8 @@ class PetWorldQuickRecordCaptureTest {
                     tap("빠른 기록 추가")
                     tap("닫기")
                     seen("빠른 기록 추가")
+
+                    if (mode == ThemeMode.LIGHT) verifyOptionalStoolCondition()
                 }
                 assertTrue(File(folder, "S05-quick-record-sheet.png").isFile)
                 assertTrue(File(folder, "S06-food-from-quick.png").isFile)
@@ -71,18 +77,55 @@ class PetWorldQuickRecordCaptureTest {
         }
     }
 
+    private fun verifyOptionalStoolCondition() {
+        tap("빠른 기록 추가")
+        tap("배변")
+        seen("나비 · 배변 기록")
+        assertFalse(device.hasObject(By.text("대변 상태 (선택)")))
+
+        tap("대변")
+        seen("대변 상태 (선택)")
+        tap("무름")
+        tap("기록 저장")
+        seen("대변 1회 · 무름")
+
+        tap("기록 추가")
+        tap("배변")
+        tap("대변")
+        tap("무름")
+        seen("선택 해제")
+        tap("소변")
+        assertFalse(device.hasObject(By.text("대변 상태 (선택)")))
+        tap("대변")
+        seen("대변 상태 (선택)")
+        assertFalse(device.hasObject(By.text("선택 해제")))
+        tap("소변")
+        tap("기록 저장")
+        seen("소변 1회")
+
+        val records = runBlocking { database.careDao().listForPet(petId) }
+        assertEquals(2, records.size)
+        val stool = records.single { it.eliminationKind == "STOOL" }
+        assertEquals("ELIMINATION", stool.type)
+        assertEquals("SOFT", stool.stoolCondition)
+        assertEquals(1, stool.eliminationCount)
+        val urine = records.single { it.eliminationKind == "URINE" }
+        assertNull(urine.stoolCondition)
+        assertEquals(1, urine.eliminationCount)
+    }
+
     private fun seed(mode: ThemeMode) = runBlocking {
         database.petDao().deleteAll()
         val now = System.currentTimeMillis()
         database.petDao().insert(
             PetEntity(
-                id = "ui05-cat", name = "나비", species = "CAT", breed = "",
+                id = petId, name = "나비", species = "CAT", breed = "",
                 birthday = null, estimatedAgeYears = null, sex = "UNKNOWN",
                 neuterStatus = "UNKNOWN", notes = "", photoFile = null,
                 isArchived = false, createdAt = now, updatedAt = now,
             )
         )
-        preferences.selectPet("ui05-cat")
+        preferences.selectPet(petId)
         preferences.setThemeMode(mode)
     }
 

@@ -23,7 +23,7 @@ sealed interface PetLoadStatus {
 }
 
 /**
- * Uses the original petworld_profiles.db (legacy v1) through Room v2.
+ * Uses the original petworld_profiles.db (legacy v1) through Room migrations.
  * UUIDs and pet photos remain unchanged. Never use destructive migration.
  */
 class PetRepository(
@@ -79,6 +79,7 @@ class PetRepository(
                 isArchived = previous?.isArchived ?: false,
                 createdAt = previous?.createdAt ?: now,
                 updatedAt = now,
+                adoptionChecklist = previous?.adoptionChecklist ?: AdoptionChecklist(),
             )
             val snapshot = try {
                 database.withTransaction {
@@ -94,6 +95,27 @@ class PetRepository(
             _loadStatus.value = PetLoadStatus.Ready
             if (previous?.photoFile != photo) photos.delete(previous?.photoFile)
             value
+        }
+    }
+
+    suspend fun saveAdoptionChecklist(id: String, checklist: AdoptionChecklist) = mutex.withLock {
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable) {
+            checklist.validationError()?.let { throw IllegalArgumentException(it) }
+            val snapshot = database.withTransaction {
+                val pet = dao.find(id)?.takeUnless { it.isArchived }
+                    ?: error("반려동물 프로필을 찾을 수 없습니다.")
+                check(dao.update(pet.copy(
+                    vaccinationHistoryChecked = checklist.vaccinationHistoryChecked,
+                    nextVaccinationDate = checklist.nextVaccinationDate?.toString(),
+                    firstCheckupBooked = checklist.firstCheckupBooked,
+                    clinicName = checklist.clinicName.trim(),
+                    clinicPhone = checklist.clinicPhone.trim(),
+                    updatedAt = System.currentTimeMillis(),
+                )) == 1)
+                dao.list().map { it.toDomain() }
+            }
+            _profiles.value = snapshot
         }
     }
 

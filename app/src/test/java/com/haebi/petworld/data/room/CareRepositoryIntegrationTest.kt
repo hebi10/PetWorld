@@ -3,9 +3,16 @@ package com.haebi.petworld.data.room
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.haebi.petworld.data.AdoptionChecklist
+import com.haebi.petworld.data.BirthMode
 import com.haebi.petworld.data.CareDraft
 import com.haebi.petworld.data.CareRepository
 import com.haebi.petworld.data.CareType
+import com.haebi.petworld.data.NeuterStatus
+import com.haebi.petworld.data.PetDraft
+import com.haebi.petworld.data.PetRepository
+import com.haebi.petworld.data.PetSex
+import com.haebi.petworld.data.PetSpecies
 import com.haebi.petworld.data.displayValue
 import com.haebi.petworld.data.summarizeCare
 import kotlinx.coroutines.flow.first
@@ -20,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -91,6 +99,38 @@ class CareRepositoryIntegrationTest {
         assertEquals(mapOf("cat-a" to 2, "dog-b" to 1), care.observeRecordCounts().first())
         care.delete(a.id, "cat-a")
         assertEquals(mapOf("cat-a" to 1, "dog-b" to 1), care.observeRecordCounts().first())
+    }
+
+    @Test fun adoptionChecklistStaysWithItsPetThroughProfileEditAndReload() = runBlocking {
+        val pets = PetRepository(context, database)
+        val checklist = AdoptionChecklist(
+            vaccinationHistoryChecked = true,
+            nextVaccinationDate = LocalDate.of(2027, 1, 10),
+            firstCheckupBooked = true,
+            clinicName = "동물병원",
+            clinicPhone = "02-123-4567",
+        )
+        pets.saveAdoptionChecklist("cat-a", checklist)
+        val renamed = pets.save(PetDraft(
+            id = "cat-a",
+            name = "새 이름",
+            species = PetSpecies.CAT,
+            breed = "",
+            birthMode = BirthMode.UNKNOWN,
+            birthday = null,
+            estimatedAgeYears = "",
+            sex = PetSex.UNKNOWN,
+            neuterStatus = NeuterStatus.UNKNOWN,
+            notes = "",
+        ))
+        assertEquals(checklist, renamed.adoptionChecklist)
+
+        val reloaded = PetRepository(context, database)
+        reloaded.refresh()
+        assertEquals(
+            mapOf("cat-a" to checklist, "dog-b" to AdoptionChecklist()),
+            reloaded.profiles.value.associate { it.id to it.adoptionChecklist },
+        )
     }
 
     @Test fun deleteOnlyWithMatchingPetIdAndArchivedPetCannotRecord() = runBlocking {

@@ -7,6 +7,7 @@ import com.haebi.petworld.data.backup.PetWorldRecoveryJournal
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.haebi.petworld.data.AdoptionChecklist
 import com.haebi.petworld.data.CareDraft
 import com.haebi.petworld.data.CareHistoryPage
 import com.haebi.petworld.data.CareHistoryRequest
@@ -198,6 +199,9 @@ class MainViewModel(
         preferences.selectPet(saved.id)
         saved
     }
+
+    suspend fun saveAdoptionChecklist(id: String, checklist: AdoptionChecklist): Result<Unit> =
+        resultUnlessCancelled { pets.saveAdoptionChecklist(id, checklist) }
 
     suspend fun setArchived(id: String, archived: Boolean): Result<Unit> = resultUnlessCancelled {
         val selectedBefore = preferences.selectedPetId.first()
