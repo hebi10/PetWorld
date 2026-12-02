@@ -1,6 +1,7 @@
 package com.haebi.petworld
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
@@ -8,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.haebi.petworld.data.ThemePreferences
@@ -39,7 +41,7 @@ class PetWorldKeyboardSaveTest {
                 val folder = File(root, mode.name.lowercase()).apply { mkdirs() }
                 for (label in listOf("식사", "음수", "배변", "활동", "체중")) {
                     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                        mustSee("나비의 하루")
+                        awaitHome(mode, label)
                         tap("빠른 기록 추가")
                         tap(label)
                         mustSee("나비 · $label 기록")
@@ -98,6 +100,48 @@ class PetWorldKeyboardSaveTest {
             )
         )
         preferences.selectPet("ui06e-cat")
+    }
+
+    private fun awaitHome(mode: ThemeMode, label: String) {
+        val homeTitle = By.pkg(context.packageName).text("나비의 하루")
+        val deadline = SystemClock.elapsedRealtime() + 35_000L
+        do {
+            dismissKnownEmulatorAnr()
+            if (device.currentPackageName == context.packageName && device.hasObject(homeTitle)) return
+            SystemClock.sleep(250L)
+        } while (SystemClock.elapsedRealtime() < deadline)
+
+        val foreground = device.currentPackageName ?: "unknown"
+        val diagnostics = File(root, "diagnostics").apply { mkdirs() }
+        val name = "$mode-$label-startup"
+        // Leave failing screenshot bytes out of the required functional screenshot count.
+        runCatching { device.takeScreenshot(File(diagnostics, "$name.png.failed")) }
+        runCatching { device.dumpWindowHierarchy(File(diagnostics, "$name.xml")) }
+        runCatching { File(diagnostics, "$name.txt").writeText("foreground_package=$foreground\n") }
+        error("$mode $label: 첫 화면을 열지 못했습니다. foreground=$foreground, diagnostics/$name")
+    }
+
+    private fun dismissKnownEmulatorAnr() {
+        try {
+            val title = device.findObject(By.pkg("android").res("android", "aerr_title"))?.text
+                ?: device.findObject(By.pkg("android").textContains("isn't responding"))?.text
+                ?: return
+            if (!title.contains("isn't responding", ignoreCase = true)) return
+            val knownEmulatorProcess = listOf(
+                "Pixel Launcher",
+                "Android SDK Setup",
+                "com.google.android.googlesdksetup",
+            ).any { title.contains(it, ignoreCase = true) }
+            if (!knownEmulatorProcess) return
+
+            val close = device.findObject(By.pkg("android").res("android", "aerr_close"))
+                ?: device.findObject(By.pkg("android").text("Close app"))
+            val wait = device.findObject(By.pkg("android").res("android", "aerr_wait"))
+                ?: device.findObject(By.pkg("android").text("Wait"))
+            (close ?: wait)?.click()
+        } catch (_: StaleObjectException) {
+            // The system dialog closed before the action. Check again on the next poll.
+        }
     }
 
     private fun mustSee(text: String) {
