@@ -160,6 +160,7 @@ fun PetWorldApp(
     val ready = petState.loadStatus == PetLoadStatus.Ready
     val current = petState.activePet
     val today = observedLocalDate()
+    val tabContentScroll = key(tab, current?.id) { rememberScrollState() }
     val timelineState = key(current?.id, selectedTypeFilter, selectedRange, today) {
         rememberSaveableStateHolder()
     }
@@ -501,7 +502,7 @@ fun PetWorldApp(
                     } else if (tab == PrimaryTab.RECORDS) {
                         recordList(current, Modifier.fillMaxSize().padding(PetSpacing.large))
                     } else Column(
-                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                        modifier = Modifier.fillMaxSize().verticalScroll(tabContentScroll)
                             .padding(PetSpacing.large),
                         verticalArrangement = Arrangement.spacedBy(
                             if (tab == PrimaryTab.HOME ||
