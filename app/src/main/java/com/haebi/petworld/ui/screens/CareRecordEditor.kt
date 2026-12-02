@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +34,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +43,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,6 +54,7 @@ import com.haebi.petworld.data.CareType
 import com.haebi.petworld.data.CareValidation
 import com.haebi.petworld.data.EliminationKind
 import com.haebi.petworld.data.FoodKind
+import com.haebi.petworld.data.FoodPortionError
 import com.haebi.petworld.data.PetProfile
 import com.haebi.petworld.data.PetPhotoStore
 import com.haebi.petworld.data.PortionUnit
@@ -93,6 +99,7 @@ private fun CareFormTextField(
     minLines: Int = 1,
     maxLines: Int = 1,
     suffixText: String? = null,
+    isError: Boolean = false,
     modifier: Modifier = Modifier.fillMaxWidth(),
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -115,24 +122,7 @@ private fun CareFormTextField(
             { Text(suffixText, style = MaterialTheme.typography.bodyMedium) }
         },
         shape = RectangleShape,
-        modifier = modifier,
-    )
-}
-
-@Composable
-private fun FoodPortionInput(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    unit: PortionUnit,
-    modifier: Modifier = Modifier.fillMaxWidth(),
-) {
-    CareFormTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = "$label (${unit.label})",
-        keyboardType = KeyboardType.Decimal,
-        suffixText = unit.label,
+        isError = isError,
         modifier = modifier,
     )
 }
@@ -145,7 +135,47 @@ private fun FoodPortionFields(
     onUnitChange: (PortionUnit) -> Unit,
     onServedChange: (String) -> Unit,
     onConsumedChange: (String) -> Unit,
+    issue: FoodPortionError?,
+    validationAttempt: Int,
 ) {
+    val providedFocus = remember { FocusRequester() }
+    val consumedFocus = remember { FocusRequester() }
+    val providedScroll = remember { BringIntoViewRequester() }
+    val consumedScroll = remember { BringIntoViewRequester() }
+    val providedHasError = issue == FoodPortionError.PROVIDED_AMOUNT
+    LaunchedEffect(validationAttempt, issue) {
+        if (issue == null) return@LaunchedEffect
+        if (providedHasError) {
+            providedFocus.requestFocus()
+            providedScroll.bringIntoView()
+        } else {
+            consumedFocus.requestFocus()
+            consumedScroll.bringIntoView()
+        }
+    }
+
+    val providedField: @Composable (Modifier) -> Unit = { modifier ->
+        CareFormTextField(
+            value = served,
+            onValueChange = onServedChange,
+            label = "제공량 (${unit.label})",
+            keyboardType = KeyboardType.Decimal,
+            suffixText = unit.label,
+            isError = providedHasError,
+            modifier = modifier.bringIntoViewRequester(providedScroll).focusRequester(providedFocus),
+        )
+    }
+    val consumedField: @Composable (Modifier) -> Unit = { modifier ->
+        CareFormTextField(
+            value = consumed,
+            onValueChange = onConsumedChange,
+            label = "섭취량 (${unit.label})",
+            keyboardType = KeyboardType.Decimal,
+            suffixText = unit.label,
+            isError = issue != null && !providedHasError,
+            modifier = modifier.bringIntoViewRequester(consumedScroll).focusRequester(consumedFocus),
+        )
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(PetSpacing.small),
@@ -155,22 +185,16 @@ private fun FoodPortionFields(
             val stacked = maxWidth < 360.dp || LocalDensity.current.fontScale >= 1.3f
             if (stacked) {
                 Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-                    FoodPortionInput(served, onServedChange, "제공량", unit)
-                    FoodPortionInput(consumed, onConsumedChange, "섭취량", unit)
+                    providedField(Modifier.fillMaxWidth())
+                    consumedField(Modifier.fillMaxWidth())
                 }
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
                 ) {
-                    FoodPortionInput(
-                        served, onServedChange, "제공량", unit,
-                        modifier = Modifier.weight(1f),
-                    )
-                    FoodPortionInput(
-                        consumed, onConsumedChange, "섭취량", unit,
-                        modifier = Modifier.weight(1f),
-                    )
+                    providedField(Modifier.weight(1f))
+                    consumedField(Modifier.weight(1f))
                 }
             }
         }
@@ -189,7 +213,7 @@ fun CareRecordEditor(
     existing: CareEntity?,
     photoStore: PetPhotoStore,
     onSave: suspend (CareDraft) -> Result<CareEntity>,
-    onSaved: () -> Unit,
+    onSaved: (CareEntity) -> Unit,
     onBack: () -> Unit,
 ) {
     val original = remember(pet.id, type, existing?.id) {
@@ -237,6 +261,9 @@ fun CareRecordEditor(
     var removePhoto by rememberSaveable(pet.id, type, existing?.id) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var foodPortionError by remember { mutableStateOf<FoodPortionError?>(null) }
+    var validationAttempt by remember { mutableStateOf(0) }
+    val keyboard = LocalSoftwareKeyboardController.current
     var confirmExit by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
@@ -267,6 +294,13 @@ fun CareRecordEditor(
         newPhotoUri = photoUri,
         removePhoto = removePhoto,
     )
+
+    fun clearPortionError() {
+        if (foodPortionError != null) {
+            foodPortionError = null
+            error = null
+        }
+    }
 
     fun dismiss() {
         if (saving) return
@@ -312,15 +346,18 @@ fun CareRecordEditor(
                             unit = foodUnit,
                             served = amount,
                             consumed = consumed,
+                            issue = foodPortionError,
+                            validationAttempt = validationAttempt,
                             onUnitChange = { selectedUnit ->
                                 if (foodUnit != selectedUnit) {
                                     amount = ""
                                     consumed = ""
                                     foodUnit = selectedUnit
+                                    clearPortionError()
                                 }
                             },
-                            onServedChange = { amount = it.take(20) },
-                            onConsumedChange = { consumed = it.take(20) },
+                            onServedChange = { amount = it.take(20); clearPortionError() },
+                            onConsumedChange = { consumed = it.take(20); clearPortionError() },
                         )
                     }
                     CareType.WATER -> {
@@ -447,12 +484,18 @@ fun CareRecordEditor(
                     val issue = CareValidation.error(draft)
                     if (issue != null) {
                         error = issue
+                        foodPortionError = if (type == CareType.FOOD) {
+                            CareValidation.foodPortionError(draft)?.takeIf { it.message == issue }
+                        } else null
+                        validationAttempt++
                     } else {
                         error = null
+                        foodPortionError = null
+                        keyboard?.hide()
                         saving = true
                         scope.launch {
                             onSave(draft).fold(
-                                onSuccess = { onSaved() },
+                                onSuccess = onSaved,
                                 onFailure = { error = it.message ?: "기록을 저장하지 못했습니다." },
                             )
                             saving = false

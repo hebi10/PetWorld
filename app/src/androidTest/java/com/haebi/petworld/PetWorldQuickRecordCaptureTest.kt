@@ -61,7 +61,10 @@ class PetWorldQuickRecordCaptureTest {
                     tap("닫기")
                     seen("빠른 기록 추가")
 
-                    if (mode == ThemeMode.LIGHT) verifyOptionalStoolCondition()
+                    if (mode == ThemeMode.LIGHT) {
+                        verifyOptionalStoolCondition()
+                        verifySavingOutsideThePreviousTypeFilter()
+                    }
                 }
                 assertTrue(File(folder, "S05-quick-record-sheet.png").isFile)
                 assertTrue(File(folder, "S06-food-from-quick.png").isFile)
@@ -90,6 +93,8 @@ class PetWorldQuickRecordCaptureTest {
         tap("무름")
         tap("기록 저장")
         seen("대변 1회 · 무름")
+        device.pressBack()
+        seen("기록 추가")
 
         tap("기록 추가")
         tap("배변")
@@ -115,6 +120,24 @@ class PetWorldQuickRecordCaptureTest {
         val urine = records.single { it.eliminationKind == "URINE" }
         assertNull(urine.stoolCondition)
         assertEquals(1, urine.eliminationCount)
+        device.pressBack()
+        seen("기록 추가")
+    }
+
+    private fun verifySavingOutsideThePreviousTypeFilter() {
+        tap("유형: 전체")
+        tap("식사")
+        tap("기간: 7일")
+        tap("오늘")
+        tap("기록 추가")
+        tap("음수")
+        tap("미측정")
+        tap("기록 저장")
+        seen("음수량")
+        seen("미측정")
+        device.pressBack()
+        seen("유형: 음수")
+        seen("기록 1건")
     }
 
     private fun selectUrineAndWaitForStoolOptionsToHide() {

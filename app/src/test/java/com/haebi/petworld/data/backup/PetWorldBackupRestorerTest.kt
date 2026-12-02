@@ -1,6 +1,7 @@
 package com.haebi.petworld.data.backup
 
 import android.content.Context
+import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.haebi.petworld.data.ThemePreferences
@@ -16,6 +17,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +33,105 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PetWorldBackupRestorerTest {
+    @Test fun previewsLegacyMetadataWithoutApplyingItAndRechecksTheFileOnRestore() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
+        val prefs = ThemePreferences(context)
+        val password = "legacy-backup-password".toCharArray()
+        val document = File.createTempFile("petworld-preview-test-", ".petworld", context.cacheDir)
+        val source = Uri.fromFile(document)
+        val restorer = PetWorldBackupRestorer(context, database, prefs)
+        try {
+            database.petDao().insert(pet("original", null))
+            prefs.setThemeMode(ThemeMode.LIGHT)
+            prefs.selectPet("original")
+            val originalBackup = encryptedLegacyArchive(password, createdAt = null)
+            document.writeBytes(originalBackup)
+
+            val preview = restorer.previewFromUri(source, password)
+
+            assertNull(preview.createdAtMillis)
+            assertEquals(listOf("기존 반려동물"), preview.petNames)
+            assertEquals(1, preview.recordCount)
+            assertEquals("original", database.petDao().list().single().id)
+            assertEquals(ThemeMode.LIGHT, prefs.themeMode.first())
+            assertEquals("original", prefs.selectedPetId.first())
+            assertFalse(PetWorldRecoveryJournal(context).hasPending())
+
+            document.writeBytes(encryptedLegacyArchive(password, createdAt = 5L))
+            assertEquals(5L, restorer.previewFromUri(source, password).createdAtMillis)
+            val changed = runCatching { restorer.restoreFromUri(source, password, preview) }
+            assertTrue(changed.exceptionOrNull()?.message.orEmpty().contains("미리보기 이후"))
+            assertEquals("original", database.petDao().list().single().id)
+            assertFalse(PetWorldRecoveryJournal(context).hasPending())
+
+            document.writeBytes(originalBackup)
+            restorer.restoreFromUri(source, password, preview)
+            assertEquals("legacy-pet", database.petDao().list().single().id)
+            assertEquals("legacy-stool", database.careDao().listAll().single().id)
+        } finally {
+            database.close()
+            document.delete()
+            prefs.setThemeMode(ThemeMode.SYSTEM)
+            prefs.selectPet(null)
+        }
+    }
+
+    @Test fun roundTripsNineThousandRecordsWithLongKoreanNotes() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
+        val password = "large-backup-password".toCharArray()
+        val note = "관찰".repeat(1_000)
+        try {
+            database.petDao().insert(pet("cat", null))
+            database.careDao().insertAll((1..9_000).map { index ->
+                care("entry-$index", "cat").copy(occurredAt = index.toLong(), note = note)
+            })
+            val backup = ByteArrayOutputStream().also {
+                PetWorldBackupExporter(context, database).exportToStream(it, password)
+            }.toByteArray()
+            database.careDao().update(care("entry-1", "cat").copy(note = "백업 이후 수정한 메모"))
+
+            PetWorldBackupRestorer(context, database).restoreFromStream(backup.inputStream(), password)
+
+            val records = database.careDao().listAll()
+            assertEquals(9_000, records.size)
+            assertTrue(records.all { it.note == note && it.petId == "cat" })
+            assertEquals("entry-9000", records.maxBy { it.occurredAt }.id)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test fun successfulRestoreRemovesOnlyPhotosPreviouslyReferencedByReplacedData() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
+        val photoDirectory = File(context.filesDir, "pet_photos").apply { mkdirs() }
+        val (retained, retired, unrelated) = List(3) {
+            File(photoDirectory, "pet_${java.util.UUID.randomUUID()}.jpg").apply {
+                writeBytes(byteArrayOf(1, 2, 3))
+            }
+        }
+        val password = "photo-cleanup-password".toCharArray()
+        try {
+            database.petDao().insert(pet("archive", retained.name))
+            val backup = ByteArrayOutputStream().also {
+                PetWorldBackupExporter(context, database).exportToStream(it, password)
+            }.toByteArray()
+            database.careDao().insert(care("new-record", "archive").copy(photoFile = retired.name))
+
+            PetWorldBackupRestorer(context, database).restoreFromStream(backup.inputStream(), password)
+
+            assertTrue(retained.isFile)
+            assertTrue(unrelated.isFile)
+            assertFalse(retired.exists())
+            assertTrue(database.careDao().listAll().isEmpty())
+        } finally {
+            database.close()
+            listOf(retained, retired, unrelated).forEach { it.delete() }
+        }
+    }
+
     @Test fun encryptedBackupRestoresHealthChecklistStoolStateAndExistingData() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val database = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java)
@@ -162,7 +263,7 @@ class PetWorldBackupRestorerTest {
         }
     }
 
-    private fun encryptedLegacyArchive(password: CharArray): ByteArray {
+    private fun encryptedLegacyArchive(password: CharArray, createdAt: Long? = 5L): ByteArray {
         val payload = """
             {
               "schemaVersion": 2,
@@ -193,7 +294,7 @@ class PetWorldBackupRestorerTest {
         val manifest = JSONObject()
             .put("formatVersion", 1)
             .put("schemaVersion", 2)
-            .put("createdAt", 5L)
+            .apply { if (createdAt != null) put("createdAt", createdAt) }
             .put("files", JSONArray().put(entry))
             .toString().toByteArray(Charsets.UTF_8)
         val zipBytes = ByteArrayOutputStream()

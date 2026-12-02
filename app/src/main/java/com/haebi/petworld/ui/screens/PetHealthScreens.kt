@@ -5,6 +5,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.haebi.petworld.data.AdoptionChecklist
 import com.haebi.petworld.data.milliText
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.ui.components.PetEmptyState
@@ -41,11 +44,18 @@ fun PetHealthScreen(
     records: List<CareEntity>,
     onAddWeight: () -> Unit,
     onViewRecord: (String) -> Unit,
+    petId: String,
+    checklist: AdoptionChecklist,
+    onSaveChecklist: suspend (AdoptionChecklist) -> Result<Unit>,
 ) {
     val summary = recentWeightSummary(records)
     val measured = summary.entries
 
-    Text("${petName}의 체중·건강", style = MaterialTheme.typography.headlineLarge)
+    Text(
+        "${petName}의 체중·건강",
+        modifier = Modifier.semantics { heading() },
+        style = MaterialTheme.typography.headlineLarge,
+    )
 
     PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Text("체중 요약", style = MaterialTheme.typography.titleLarge)
@@ -97,6 +107,12 @@ fun PetHealthScreen(
         modifier = Modifier.fillMaxWidth(),
         onClick = onAddWeight,
     )
+    PetAdoptionChecklistCard(
+        petId = petId,
+        checklist = checklist,
+        onSave = onSaveChecklist,
+        showAdoptionTasks = false,
+    )
     Text("최근 체중 기록", style = MaterialTheme.typography.titleLarge)
     if (measured.isEmpty()) {
         PetEmptyState(
@@ -110,11 +126,6 @@ fun PetHealthScreen(
     }
     Text(
         "체중의 이전 측정값과의 차이를 표시하며, 건강 진단이 아닙니다.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Text(
-        "증상·진료·복약·예방 관리는 후속 단계에서 제공됩니다.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

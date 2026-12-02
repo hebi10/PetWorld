@@ -66,7 +66,8 @@ class PetWorldKeyboardSaveTest {
 
                         if (label == "식사") {
                             tap("기록 저장")
-                            mustSee("급여량을 올바르게 입력해 주세요.")
+                            mustSee("제공량을 올바르게 입력해 주세요.")
+                            mustSee("제공량 (g)")
                             capture(folder, "$label-validation-visible")
                         }
                     }

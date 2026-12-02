@@ -63,6 +63,7 @@ fun PetAdoptionChecklistCard(
     petId: String,
     checklist: AdoptionChecklist,
     onSave: suspend (AdoptionChecklist) -> Result<Unit>,
+    showAdoptionTasks: Boolean = true,
 ) {
     key(petId) {
         val scope = rememberCoroutineScope()
@@ -98,13 +99,15 @@ fun PetAdoptionChecklistCard(
 
         PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Text(
-                "입양 초기 체크리스트",
+                if (showAdoptionTasks) "입양 초기 체크리스트" else "접종·병원",
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleLarge,
             )
             Column {
-                ChecklistToggle("접종 이력 확인", savedChecklist.vaccinationHistoryChecked, !saving) {
-                    save(savedChecklist.copy(vaccinationHistoryChecked = it))
+                if (showAdoptionTasks) {
+                    ChecklistToggle("접종 이력 확인", savedChecklist.vaccinationHistoryChecked, !saving) {
+                        save(savedChecklist.copy(vaccinationHistoryChecked = it))
+                    }
                 }
                 val vaccinationDate = savedChecklist.nextVaccinationDate
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
@@ -127,8 +130,10 @@ fun PetAdoptionChecklistCard(
                     }
                 }
             }
-            ChecklistToggle("첫 검진 예약", savedChecklist.firstCheckupBooked, !saving) {
-                save(savedChecklist.copy(firstCheckupBooked = it))
+            if (showAdoptionTasks) {
+                ChecklistToggle("첫 검진 예약", savedChecklist.firstCheckupBooked, !saving) {
+                    save(savedChecklist.copy(firstCheckupBooked = it))
+                }
             }
             val clinicPhone = savedChecklist.clinicPhone
             if (clinicPhone.isNotBlank()) {
@@ -148,6 +153,9 @@ fun PetAdoptionChecklistCard(
                 TextButton(onClick = { openDialog(ChecklistDialog.Emergency) }) {
                     Text("응급 진료 안내")
                 }
+            }
+            if (!showAdoptionTasks && clinicPhone.isNotBlank()) {
+                ClinicDialAction(clinicPhone)
             }
             if (dialog != ChecklistDialog.Clinic) {
                 if (saving) Text("저장 중…", style = MaterialTheme.typography.bodyMedium)
@@ -303,9 +311,7 @@ private fun ClinicGuidanceDialog(
     isEmergency: Boolean,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
     val phone = checklist.clinicPhone
-    var dialError by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isEmergency) "응급 진료 안내" else "접종 이력과 일정 확인") },
@@ -326,24 +332,7 @@ private fun ClinicGuidanceDialog(
                 }
                 if (phone.isNotBlank()) {
                     Text("${checklist.clinicName.ifBlank { "저장한 동물병원" }} · $phone")
-                    PetSecondaryButton(
-                        label = "병원 전화 앱 열기",
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            val digits = phone.filter { it in '0'..'9' }
-                            val dialNumber = if (phone.startsWith('+')) "+$digits" else digits
-                            val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", dialNumber, null))
-                            dialError = try {
-                                context.startActivity(intent)
-                                false
-                            } catch (_: ActivityNotFoundException) {
-                                true
-                            } catch (_: SecurityException) {
-                                true
-                            }
-                        },
-                    )
-                    if (dialError) ChecklistError("전화 앱을 열지 못했습니다. 표시된 번호로 직접 연락해 주세요.")
+                    ClinicDialAction(phone)
                 } else {
                     Text(
                         if (isEmergency) {
@@ -357,6 +346,30 @@ private fun ClinicGuidanceDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
     )
+}
+
+@Composable
+private fun ClinicDialAction(phone: String) {
+    val context = LocalContext.current
+    var dialError by remember(phone) { mutableStateOf(false) }
+    PetSecondaryButton(
+        label = "병원 전화 앱 열기",
+        modifier = Modifier.fillMaxWidth(),
+        onClick = {
+            val digits = phone.filter { it in '0'..'9' }
+            val dialNumber = if (phone.startsWith('+')) "+$digits" else digits
+            val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", dialNumber, null))
+            dialError = try {
+                context.startActivity(intent)
+                false
+            } catch (_: ActivityNotFoundException) {
+                true
+            } catch (_: SecurityException) {
+                true
+            }
+        },
+    )
+    if (dialError) ChecklistError("전화 앱을 열지 못했습니다. 표시된 번호로 직접 연락해 주세요.")
 }
 
 @Composable

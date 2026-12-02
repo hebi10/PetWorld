@@ -53,6 +53,15 @@ class CareModelsTest {
         assertNotNull(CareValidation.error(draft(CareType.FOOD, "1.1234"), now))
     }
 
+    @Test fun mealQuantityErrorsNameTheInputThatNeedsCorrection() {
+        val meal = draft(CareType.FOOD, "")
+        assertEquals("제공량을 올바르게 입력해 주세요.", CareValidation.error(meal, now))
+        assertEquals(FoodPortionError.PROVIDED_AMOUNT, CareValidation.foodPortionError(meal))
+        val invalidConsumption = meal.copy(amount = "40", consumedAmount = "50")
+        assertEquals("섭취량은 0 이상, 제공량 이하여야 합니다.", CareValidation.error(invalidConsumption, now))
+        assertEquals(FoodPortionError.CONSUMED_OUT_OF_RANGE, CareValidation.foodPortionError(invalidConsumption))
+    }
+
     @Test fun waterMissingAndMeasuredZeroStayDifferent() {
         val unknown = draft(CareType.WATER, "").copy(waterMeasured = false).toEntity(now = now)
         val measuredZero = draft(CareType.WATER, "0").toEntity(now = now)

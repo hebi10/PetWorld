@@ -3,12 +3,13 @@ package com.haebi.petworld.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -27,8 +28,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,14 +57,30 @@ import com.haebi.petworld.ui.icons.PetIcons
 import com.haebi.petworld.ui.theme.PetSpacing
 import com.haebi.petworld.ui.theme.useCompactPetLayout
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private val homeDayFormat = DateTimeFormatter.ofPattern("M월 d일 EEEE", Locale.KOREAN)
+private val homeTimeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.KOREAN)
+private val homeMonthDayTimeFormat = DateTimeFormatter.ofPattern("M/d HH:mm", Locale.KOREAN)
+private val homeFullTimeFormat = DateTimeFormatter.ofPattern("yyyy/M/d HH:mm", Locale.KOREAN)
+
+private fun homeRecordTimeLabel(record: CareEntity, today: LocalDate): String {
+    val observation = Instant.ofEpochMilli(record.occurredAt).atZone(record.displayRecordZone())
+    val day = observation.toLocalDate()
+    return when {
+        day == today -> "오늘 ${observation.format(homeTimeFormat)}"
+        day == today.minusDays(1) -> "어제 ${observation.format(homeTimeFormat)}"
+        day.year == today.year -> observation.format(homeMonthDayTimeFormat)
+        else -> observation.format(homeFullTimeFormat)
+    }
+}
+
 @Composable
 fun PetHomeScreen(
     selected: PetProfile,
-    photoStore: PetPhotoStore,
     records: List<CareEntity>,
     onEdit: () -> Unit,
     onQuickAdd: () -> Unit,
@@ -66,17 +88,16 @@ fun PetHomeScreen(
     onViewType: (CareType) -> Unit,
     onSaveChecklist: suspend (AdoptionChecklist) -> Result<Unit>,
     expandedLayout: Boolean = false,
+    today: LocalDate = LocalDate.now(),
 ) {
-    val day = LocalDate.now()
-    val todayLabel = day.format(DateTimeFormatter.ofPattern("M월 d일 EEEE", Locale.KOREAN))
     val petRecords = remember(records, selected.id) { records.filter { it.petId == selected.id } }
-    val todayRecords = remember(petRecords, day) { petRecords.filter { it.localDate() == day } }
+    val todayRecords = remember(petRecords, today) { petRecords.filter { it.localDate() == today } }
     val latestByType = remember(petRecords, selected.id) { latestCareByType(petRecords, selected.id) }
-    val compactLayout = useCompactPetLayout(
-        LocalConfiguration.current.screenWidthDp,
-        LocalDensity.current.fontScale,
-    )
-    val summaryColumnCount = if (expandedLayout || compactLayout) 2 else 3
+    val mainContent: @Composable () -> Unit = {
+        PetHomeIntro(selected, today, onEdit)
+        PetHomeDailySummary(today, todayRecords, latestByType, onQuickAdd, onViewType, onViewRecord)
+        PetAdoptionChecklistCard(selected.id, selected.adoptionChecklist, onSaveChecklist)
+    }
 
     if (expandedLayout) {
         Row(
@@ -88,18 +109,14 @@ fun PetHomeScreen(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
             ) {
-                PetHomeIntro(selected, photoStore, todayLabel, compactLayout, onEdit)
-                PetHomeDailySummary(todayRecords, latestByType, summaryColumnCount, onQuickAdd, onViewType)
-                PetAdoptionChecklistCard(selected.id, selected.adoptionChecklist, onSaveChecklist)
+                mainContent()
             }
             Column(modifier = Modifier.weight(1f)) {
                 PetHomeRecentRecords(petRecords, onViewRecord)
             }
         }
     } else {
-        PetHomeIntro(selected, photoStore, todayLabel, compactLayout, onEdit)
-        PetHomeDailySummary(todayRecords, latestByType, summaryColumnCount, onQuickAdd, onViewType)
-        PetAdoptionChecklistCard(selected.id, selected.adoptionChecklist, onSaveChecklist)
+        mainContent()
         PetHomeRecentRecords(petRecords, onViewRecord)
     }
 }
@@ -107,113 +124,86 @@ fun PetHomeScreen(
 @Composable
 private fun PetHomeIntro(
     selected: PetProfile,
-    photoStore: PetPhotoStore,
-    todayLabel: String,
-    compactLayout: Boolean,
+    today: LocalDate,
     onEdit: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
-        Text(
-            todayLabel,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            "${selected.name}의 하루",
-            style = if (compactLayout) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-
-    PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(PetSpacing.medium),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PetAvatar(
-                photoStore = photoStore,
-                name = selected.name,
-                photoFile = selected.photoFile,
-                size = 48.dp,
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val compactLayout = useCompactPetLayout(maxWidth.value.toInt(), LocalDensity.current.fontScale)
+        Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    selected.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
+                    "${selected.name}의 하루",
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                    style = if (compactLayout) MaterialTheme.typography.headlineMedium
+                        else MaterialTheme.typography.headlineLarge,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (compactLayout) {
-                    Text(
-                        listOfNotNull(
-                            selected.species.label,
-                            selected.breed.takeIf { it.isNotBlank() },
-                        ).joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        selected.ageLabel(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else {
-                    Text(
-                        listOfNotNull(
-                            selected.species.label,
-                            selected.breed.takeIf { it.isNotBlank() },
-                            selected.ageLabel(),
-                        ).joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                TextButton(
+                    onClick = onEdit,
+                    modifier = Modifier.semantics { contentDescription = "${selected.name} 프로필 수정" },
+                ) { Text("수정") }
             }
-            TextButton(onClick = onEdit) { Text("수정") }
-        }
-        if (selected.notes.isNotBlank()) {
+
+            val profileSummary = listOfNotNull(
+                today.format(homeDayFormat),
+                selected.species.label,
+                selected.breed.takeIf { it.isNotBlank() },
+                if (selected.birthday != null || selected.estimatedAgeYears != null)
+                    selected.ageLabel(today) else null,
+            )
             Text(
-                "주의사항 · ${selected.notes}",
+                profileSummary.joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (selected.notes.isNotBlank()) {
+                Text(
+                    "주의사항 · ${selected.notes}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun PetHomeDailySummary(
+    today: LocalDate,
     todayRecords: List<CareEntity>,
     latestByType: Map<String, CareEntity>,
-    summaryColumnCount: Int,
     onQuickAdd: () -> Unit,
     onViewType: (CareType) -> Unit,
+    onViewRecord: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-        ) {
-            Text(
-                "오늘의 돌봄",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-            )
-            PetPrimaryButton(label = "빠른 기록 추가", onClick = onQuickAdd)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            if (maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.3f) {
+                Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                    TodayCareHeading()
+                    PetPrimaryButton("빠른 기록 추가", onQuickAdd, Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+                ) {
+                    TodayCareHeading(Modifier.weight(1f))
+                    PetPrimaryButton("빠른 기록 추가", onQuickAdd)
+                }
+            }
         }
+
         val types = listOf(
             CareType.FOOD to PetIcons.Food,
             CareType.WATER to PetIcons.Water,
@@ -222,53 +212,99 @@ private fun PetHomeDailySummary(
             CareType.WEIGHT to PetIcons.Weight,
         )
         PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-            types.chunked(summaryColumnCount).forEach { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-                ) {
-                    rowItems.forEach { (type, glyph) ->
-                        Column(
-                            modifier = Modifier.weight(1f)
-                                .heightIn(min = 84.dp)
-                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                                    onViewType(type)
-                                },
-                            verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val columns = if (maxWidth < 400.dp || LocalDensity.current.fontScale >= 1.3f) 2 else 3
+                Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                    types.chunked(columns).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
-                            ) {
-                                PetIcon(imageVector = glyph, contentDescription = null)
-                                Text(
-                                    "${type.label} · ${todayRecords.count { it.type == type.name }}건",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 2,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            rowItems.forEach { (type, glyph) ->
+                                TodayCareItem(
+                                    type, glyph, today, todayRecords, latestByType[type.name],
+                                    onViewType, onViewRecord, Modifier.weight(1f),
                                 )
                             }
-                            Text(
-                                summarizeCare(type, todayRecords),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            latestByType[type.name]?.let { record ->
-                                Text(
-                                    "마지막 ${record.displayDateTime()}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            repeat(columns - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
-                    }
-                    repeat(summaryColumnCount - rowItems.size) {
-                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun TodayCareItem(
+    type: CareType,
+    icon: ImageVector,
+    today: LocalDate,
+    todayRecords: List<CareEntity>,
+    latest: CareEntity?,
+    onViewType: (CareType) -> Unit,
+    onViewRecord: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .heightIn(min = PetSpacing.minTouchTarget)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "오늘 ${type.label} 기록 보기",
+                    onClick = { onViewType(type) },
+                )
+                .padding(vertical = PetSpacing.xSmall),
+            verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
+            ) {
+                PetIcon(imageVector = icon, contentDescription = null)
+                Text(
+                    "${type.label} · ${todayRecords.count { it.type == type.name }}건",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+            Text(
+                summarizeCare(type, todayRecords),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (latest != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(min = PetSpacing.minTouchTarget)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "${type.label} 마지막 기록 열기",
+                        onClick = { onViewRecord(latest.id) },
+                    )
+                    .semantics { contentDescription = "마지막 ${type.label} ${latest.displayDateTime()}" },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "마지막 ${homeRecordTimeLabel(latest, today)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayCareHeading(modifier: Modifier = Modifier) {
+    Text(
+        "오늘의 돌봄",
+        modifier = modifier.semantics { heading() },
+        style = MaterialTheme.typography.titleLarge,
+    )
 }
 
 @Composable
@@ -442,6 +478,7 @@ fun PetManagerScreen(
                         }
                         TextButton(
                             onClick = { onEdit(pet.id) },
+                            modifier = Modifier.semantics { contentDescription = "${pet.name} 프로필 수정" },
                             enabled = pendingId == null,
                         ) { Text("수정") }
                     }
@@ -452,7 +489,10 @@ fun PetManagerScreen(
                     ) {
                         PetSecondaryButton(
                             label = if (pet.isArchived) "보관 해제" else "프로필 보관",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).semantics {
+                                contentDescription =
+                                    if (pet.isArchived) "${pet.name} 보관 해제" else "${pet.name} 프로필 보관"
+                            },
                             enabled = pendingId == null,
                             onClick = {
                                 pendingId = pet.id
@@ -468,6 +508,7 @@ fun PetManagerScreen(
                             },
                         )
                         TextButton(
+                            modifier = Modifier.semantics { contentDescription = "${pet.name} 프로필 영구 삭제" },
                             enabled = pendingId == null && recordsLoaded,
                             onClick = {
                                 deletePet = pet

@@ -1,0 +1,201 @@
+package com.haebi.petworld.ui.screens
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.haebi.petworld.data.backup.BackupPreview
+import com.haebi.petworld.data.backup.PetWorldBackupExporter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+
+internal sealed interface BackupStage {
+    data object Idle : BackupStage
+    data object ExportPassword : BackupStage
+    data object AwaitingExportDestination : BackupStage
+    data object Exporting : BackupStage
+    data object AwaitingRestoreFile : BackupStage
+    data class RestorePassword(val source: Uri, val error: String? = null) : BackupStage
+    data object CheckingBackup : BackupStage
+    data class PendingConfirmation(val source: Uri, val fileName: String, val preview: BackupPreview) : BackupStage
+    data object Restoring : BackupStage
+}
+
+internal data class BackupFeedback(val message: String, val error: Boolean = false)
+
+/** Holds pending picker results and active operations in the Activity ViewModel's memory. */
+class PetBackupUiState(
+    appContext: Context,
+    private val scope: CoroutineScope,
+    private val previewRestore: suspend (Uri, CharArray) -> Result<BackupPreview>,
+    private val restore: suspend (Uri, CharArray, BackupPreview) -> Result<Unit>,
+    private val export: suspend (Uri, CharArray) -> Unit = PetWorldBackupExporter(appContext)::exportToUri,
+) {
+    private val context = appContext.applicationContext
+    private var pendingPassword: CharArray? = null
+
+    internal var stage: BackupStage by mutableStateOf(BackupStage.Idle)
+        private set
+    internal var feedback: BackupFeedback? by mutableStateOf(null)
+        private set
+
+    internal fun startExport() {
+        if (stage != BackupStage.Idle) return
+        feedback = null
+        stage = BackupStage.ExportPassword
+    }
+
+    internal fun chooseExportDestination(password: CharArray, launch: (String) -> Unit) {
+        if (stage != BackupStage.ExportPassword) {
+            password.fill('\u0000')
+            return
+        }
+        pendingPassword = password
+        stage = BackupStage.AwaitingExportDestination
+        try {
+            launch("PetWorld-${LocalDate.now()}.petworld")
+        } catch (_: Exception) {
+            clear()
+            feedback = BackupFeedback("저장 위치 선택기를 열지 못했습니다.", error = true)
+        }
+    }
+
+    fun onExportDestination(destination: Uri?) {
+        if (stage != BackupStage.AwaitingExportDestination) {
+            if (stage == BackupStage.Idle && destination != null) {
+                feedback = BackupFeedback("백업이 중단되었습니다. 새로 백업을 시작해 주세요.", error = true)
+            }
+            return
+        }
+        val password = takePassword()
+        if (destination == null || password == null) {
+            password?.fill('\u0000')
+            stage = BackupStage.Idle
+            return
+        }
+
+        stage = BackupStage.Exporting
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                export(destination, password)
+                feedback = BackupFeedback("암호화 백업 파일을 저장했습니다.")
+            } catch (cancelled: CancellationException) {
+                removeIncompleteExport(destination)
+                throw cancelled
+            } catch (_: Exception) {
+                removeIncompleteExport(destination)
+                feedback = BackupFeedback("백업 파일을 저장하지 못했습니다. 저장 위치를 확인해 주세요.", error = true)
+            } finally {
+                password.fill('\u0000')
+                stage = BackupStage.Idle
+            }
+        }
+    }
+
+    internal fun chooseRestoreFile(launch: () -> Unit) {
+        if (stage != BackupStage.Idle) return
+        feedback = null
+        stage = BackupStage.AwaitingRestoreFile
+        try {
+            launch()
+        } catch (_: Exception) {
+            stage = BackupStage.Idle
+            feedback = BackupFeedback("백업 파일 선택기를 열지 못했습니다.", error = true)
+        }
+    }
+
+    fun onRestoreFile(source: Uri?) {
+        if (stage != BackupStage.AwaitingRestoreFile && stage != BackupStage.Idle) return
+        stage = if (source == null) BackupStage.Idle else BackupStage.RestorePassword(source)
+    }
+
+    internal fun checkRestore(password: CharArray) {
+        val request = stage as? BackupStage.RestorePassword
+        if (request == null || password.isEmpty()) {
+            password.fill('\u0000')
+            return
+        }
+        stage = BackupStage.CheckingBackup
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val preview = previewRestore(request.source, password).getOrThrow()
+                val fileName = restoreFileName(request.source)
+                pendingPassword = password
+                stage = BackupStage.PendingConfirmation(request.source, fileName, preview)
+            } catch (cancelled: CancellationException) {
+                stage = BackupStage.Idle
+                throw cancelled
+            } catch (_: Exception) {
+                stage = request.copy(error = "백업을 열지 못했습니다. 암호와 파일을 확인해 주세요.")
+            } finally {
+                if (pendingPassword !== password) password.fill('\u0000')
+            }
+        }
+    }
+
+    internal fun confirmRestore() {
+        val confirmation = stage as? BackupStage.PendingConfirmation ?: return
+        val password = takePassword() ?: return clear()
+        stage = BackupStage.Restoring
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                restore(confirmation.source, password, confirmation.preview).getOrThrow()
+                feedback = BackupFeedback("백업 복원이 완료되었습니다. 프로필과 기록을 새로 불러왔습니다.")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                feedback = BackupFeedback(
+                    failure.message ?: "백업 복원에 실패했습니다. 현재 데이터를 확인해 주세요.",
+                    error = true,
+                )
+            } finally {
+                password.fill('\u0000')
+                stage = BackupStage.Idle
+            }
+        }
+    }
+
+    internal fun dismissDialog() {
+        when (stage) {
+            BackupStage.ExportPassword, is BackupStage.RestorePassword, is BackupStage.PendingConfirmation -> clear()
+            else -> Unit
+        }
+    }
+
+    fun clear() {
+        takePassword()?.fill('\u0000')
+        stage = BackupStage.Idle
+    }
+
+    private fun takePassword(): CharArray? = pendingPassword.also { pendingPassword = null }
+
+    private suspend fun restoreFileName(source: Uri): String {
+        if (source.scheme == "file") return source.lastPathSegment.orEmpty().ifBlank { "선택한 백업 파일" }
+        val name = withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor ->
+                        val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (column >= 0 && cursor.moveToFirst()) cursor.getString(column) else null
+                    }
+            }.getOrNull()
+        }
+        return name.orEmpty().ifBlank { "선택한 백업 파일" }
+    }
+
+    private suspend fun removeIncompleteExport(destination: Uri) {
+        withContext(NonCancellable + Dispatchers.IO) {
+            // CreateDocument returns a new document, even if its suggested name already exists.
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, destination) }
+        }
+    }
+}

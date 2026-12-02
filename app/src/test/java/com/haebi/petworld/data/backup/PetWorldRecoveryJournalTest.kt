@@ -22,6 +22,27 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PetWorldRecoveryJournalTest {
+    @Test fun onlyCleansRestoreStagingWhenNoBackupWorkOwnsTheGate() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val abandoned = File(context.cacheDir, "petworld-restore-${java.util.UUID.randomUUID()}")
+        val unrelated = File(context.cacheDir, "petworld-restore-not-a-workspace")
+        try {
+            assertTrue(abandoned.mkdir())
+            assertTrue(unrelated.mkdir())
+            val journal = PetWorldRecoveryJournal(context)
+            PetWorldMutationGate.mutex.withLock { journal.cleanAbandonedIfIdle() }
+            assertTrue(abandoned.isDirectory)
+
+            journal.cleanAbandonedIfIdle()
+
+            assertFalse(abandoned.exists())
+            assertTrue(unrelated.isDirectory)
+        } finally {
+            abandoned.delete()
+            unrelated.delete()
+        }
+    }
+
     @Test fun restartRecoversOriginalProfilesAndSettingsOnlyOnce() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "recovery-test-${java.util.UUID.randomUUID()}.db"
@@ -33,16 +54,18 @@ class PetWorldRecoveryJournalTest {
         val photos = File(context.filesDir, "pet_photos").apply { mkdirs() }
         val originalPhoto = File(photos, "pet_${java.util.UUID.randomUUID()}.jpg")
         val interruptedPhoto = File(photos, "pet_${java.util.UUID.randomUUID()}.jpg")
+        val unrelatedPhoto = File(photos, "pet_${java.util.UUID.randomUUID()}.jpg")
         try {
             originalPhoto.writeBytes(byteArrayOf(1, 2, 3))
-            db.petDao().insert(pet("before"))
+            db.petDao().insert(pet("before").copy(photoFile = originalPhoto.name))
             prefs.setThemeMode(ThemeMode.DARK)
             prefs.selectPet("before")
             PetWorldMutationGate.mutex.withLock {
-                journal.begin(db, prefs)
+                journal.begin(db, prefs, setOf(interruptedPhoto.name))
                 interruptedPhoto.writeBytes(byteArrayOf(4, 5, 6))
+                unrelatedPhoto.writeBytes(byteArrayOf(7, 8, 9))
                 db.petDao().deleteAll()
-                db.petDao().insert(pet("after"))
+                db.petDao().insert(pet("after").copy(photoFile = interruptedPhoto.name))
                 prefs.applyRestoredSettings(ThemeMode.LIGHT, "after")
             }
             assertTrue(journal.hasPending())
@@ -57,6 +80,7 @@ class PetWorldRecoveryJournalTest {
             assertFalse(journal.hasPending())
             assertTrue(originalPhoto.exists())
             assertFalse(interruptedPhoto.exists())
+            assertTrue(unrelatedPhoto.exists())
             assertFalse(journal.recoverIfPending(reopened!!, prefs))
         } finally {
             reopened?.close()
@@ -64,6 +88,7 @@ class PetWorldRecoveryJournalTest {
             context.deleteDatabase(dbName)
             originalPhoto.delete()
             interruptedPhoto.delete()
+            unrelatedPhoto.delete()
             prefs.setThemeMode(ThemeMode.SYSTEM)
             prefs.selectPet(null)
             if (journal.hasPending()) journal.complete()
