@@ -34,6 +34,9 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -98,7 +101,7 @@ class PetWorldScreenCaptureTest {
                 shot(folder, "S03-home")
                 assertExpandedPaneOrder("오늘의 돌봄", "최근 기록", folder, "UI10D-home-wide")
                 if (context.resources.configuration.fontScale >= 1.3f) {
-                    mustSee("나이 미상")
+                    assertCompactHomeFirstViewport()
                     shot(folder, "UI10C-home-compact")
                 }
                 if (ensureVisible("최근 기록")) {
@@ -233,7 +236,7 @@ class PetWorldScreenCaptureTest {
                 mustSee("설정")
 
                 tap("홈")
-                tap("수정")
+                tap("수정", description = "나비 프로필 수정")
                 mustSee("프로필 수정")
                 mustSee("변경 사항 저장")
                 shot(folder, "S02-profile-edit")
@@ -265,7 +268,19 @@ class PetWorldScreenCaptureTest {
         assertTrue(File(root, "dark/S30-settings.png").isFile)
     }
 
+    private fun assertCompactHomeFirstViewport() {
+        mustSee("오늘의 돌봄")
+        val quickAdd = checkNotNull(
+            device.wait(Until.findObject(By.text("빠른 기록 추가").enabled(true)), 12_000L)
+        ) { "첫 화면에 빠른 기록 추가 버튼이 없습니다." }
+        check(!quickAdd.visibleBounds.isEmpty) { "첫 화면에서 빠른 기록 추가 버튼이 잘렸습니다." }
+        check(device.wait(Until.hasObject(By.desc("나비 프로필 수정").enabled(true)), 12_000L)) {
+            "첫 화면에서 나비의 프로필 수정 동작을 찾지 못했습니다."
+        }
+    }
+
     private fun verifyCareHomeChecklist() {
+        val vaccinationDate = LocalDate.of(2027, 4, 17)
         runBlocking {
             val water = database.careDao().historyFirst("cat", CareType.WATER.name, limit = 1).single()
             val observedAt = LocalDate.of(2024, 3, 10).atTime(12, 5)
@@ -274,7 +289,7 @@ class PetWorldScreenCaptureTest {
 
             val pet = requireNotNull(database.petDao().find("cat"))
             assertEquals(1, database.petDao().update(pet.copy(
-                nextVaccinationDate = "2027-04-17",
+                nextVaccinationDate = vaccinationDate.toString(),
                 clinicName = "나비 동물병원",
                 clinicPhone = "02-123-4567",
             )))
@@ -288,11 +303,14 @@ class PetWorldScreenCaptureTest {
             mustSee("음수 기록")
             mustSee("120mL")
             ensureVisible("2024-03-10 12:05")
-            device.pressBack()
+            tap("홈으로")
+            mustSee("나비의 하루")
 
             tap("건강")
             ensureVisible("접종·병원")
-            ensureVisible("다음 접종일")
+            val expectedVaccinationDate = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+                .withLocale(Locale.KOREAN).format(vaccinationDate)
+            ensureVisible("다음 접종일 $expectedVaccinationDate")
             ensureVisible("나비 동물병원 · 02-123-4567")
             ensureVisible("병원 전화 앱 열기")
             tap("홈")
