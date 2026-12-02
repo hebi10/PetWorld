@@ -50,7 +50,21 @@ private fun scaled(raw: String, factor: Int): Long? = runCatching {
         .longValueExact()
 }.getOrNull()
 
+internal enum class FoodPortionError(val message: String) {
+    PROVIDED_AMOUNT("제공량을 올바르게 입력해 주세요."),
+    CONSUMED_AMOUNT("섭취량을 올바르게 입력해 주세요."),
+    CONSUMED_OUT_OF_RANGE("섭취량은 0 이상, 제공량 이하여야 합니다."),
+}
+
 object CareValidation {
+    internal fun foodPortionError(draft: CareDraft): FoodPortionError? {
+        val provided = scaled(draft.amount, 1_000)
+        if (provided == null || provided !in 1..1_000_000_000L) return FoodPortionError.PROVIDED_AMOUNT
+        if (draft.consumedAmount.isBlank()) return null
+        val consumed = scaled(draft.consumedAmount, 1_000) ?: return FoodPortionError.CONSUMED_AMOUNT
+        return FoodPortionError.CONSUMED_OUT_OF_RANGE.takeIf { consumed !in 0..provided }
+    }
+
     fun error(draft: CareDraft, now: Long = System.currentTimeMillis()): String? {
         if (draft.petId.isBlank()) return "반려동물을 선택해 주세요."
         if (draft.occurredAt <= 0L || draft.occurredAt > now + 300_000L) {
@@ -63,18 +77,7 @@ object CareValidation {
             (draft.type != CareType.ELIMINATION || draft.eliminationKind != EliminationKind.STOOL)
         ) return "대변 상태는 대변 기록에만 추가할 수 있습니다."
         return when (draft.type) {
-            CareType.FOOD -> {
-                val served = scaled(draft.amount, 1_000)
-                val consumed = draft.consumedAmount.takeIf { it.isNotBlank() }?.let { scaled(it, 1_000) }
-                when {
-                    served == null || served !in 1..1_000_000_000L -> "급여량을 올바르게 입력해 주세요."
-                    draft.consumedAmount.isNotBlank() && consumed == null ->
-                        "실제 섭취량을 올바르게 입력해 주세요."
-                    consumed != null && (consumed < 0L || consumed > served) ->
-                        "섭취량은 0 이상, 급여량 이하여야 합니다."
-                    else -> null
-                }
-            }
+            CareType.FOOD -> foodPortionError(draft)?.message
             CareType.WATER -> {
                 if (!draft.waterMeasured) null
                 else if (scaled(draft.amount, 1) !in 0L..100_000L) "음수량을 0mL 이상으로 입력해 주세요."

@@ -2,6 +2,7 @@ package com.haebi.petworld.data.backup
 
 import android.content.Context
 import android.net.Uri
+import android.util.JsonWriter
 import androidx.room.withTransaction
 import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.room.CareEntity
@@ -56,22 +57,14 @@ class PetWorldBackupExporter(
             database.petDao().list() to database.careDao().listAll()
         }
         val themeMode = preferences.themeMode.first().name
-        val selectedPetId = preferences.selectedPetId.first()
-        val payload = JSONObject().apply {
-            put("schemaVersion", BACKUP_SCHEMA_VERSION)
-            put("pets", JSONArray().apply { pets.forEach { put(petJson(it)) } })
-            put("careEntries", JSONArray().apply { entries.forEach { put(careJson(it)) } })
-            put("settings", JSONObject().apply {
-                put("themeMode", themeMode)
-                putValue("selectedPetId", selectedPetId)
-            })
-        }.toString().toByteArray(Charsets.UTF_8)
+        val selectedPetId = preferences.selectedPetId.first()?.takeIf { selected ->
+            pets.any { it.id == selected }
+        }
 
-        val referencedPhotos = (pets.mapNotNull { it.photoFile } +
-            entries.mapNotNull { it.photoFile }).distinct().sorted()
+        val referencedPhotos = backupPhotoReferences(pets, entries).sorted()
         val photoDirectory = File(context.filesDir, "pet_photos")
         val photos = referencedPhotos.map { name ->
-            require(Regex("pet_[a-z0-9-]+\\.jpg").matches(name)) {
+            require(backupPhotoName.matches(name)) {
                 "올바르지 않은 사진 파일명입니다."
             }
             val file = File(photoDirectory, name)
@@ -83,11 +76,11 @@ class PetWorldBackupExporter(
             val pipedInput = PipedInputStream(64 * 1024)
             val producer = async(Dispatchers.IO) {
                 PipedOutputStream(pipedInput).use { pipe ->
-                    writeArchive(pipe, payload, photos)
+                    writeArchive(pipe, pets, entries, themeMode, selectedPetId, photos)
                 }
             }
             try {
-                codec.encrypt(pipedInput, output, password)
+                codec.encrypt(pipedInput, output.limitBackupEnvelope(), password)
                 producer.await()
             } finally {
                 pipedInput.close()
@@ -98,36 +91,59 @@ class PetWorldBackupExporter(
 
     private fun writeArchive(
         output: OutputStream,
-        payload: ByteArray,
+        pets: List<PetEntity>,
+        entries: List<CareEntity>,
+        themeMode: String,
+        selectedPetId: String?,
         photos: List<Pair<String, File>>,
     ) {
         val items = JSONArray()
+        val limits = BackupArchiveLimits()
         ZipOutputStream(output).use { zip ->
-            fun addFile(name: String, source: () -> java.io.InputStream) {
+            fun addFile(name: String, writeFile: (OutputStream) -> Unit) {
+                val budget = limits.startFile(name)
                 val digest = MessageDigest.getInstance("SHA-256")
-                var bytes = 0L
                 zip.putNextEntry(ZipEntry(name).apply { time = 0L })
-                source().use { input ->
-                    val buffer = ByteArray(32 * 1024)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        if (count == 0) continue
-                        zip.write(buffer, 0, count)
-                        digest.update(buffer, 0, count)
-                        bytes += count
+                val entry = object : OutputStream() {
+                    override fun write(value: Int) {
+                        budget.add(1)
+                        digest.update(value.toByte())
+                        zip.write(value)
+                    }
+
+                    override fun write(buffer: ByteArray, offset: Int, count: Int) {
+                        budget.add(count)
+                        digest.update(buffer, offset, count)
+                        zip.write(buffer, offset, count)
                     }
                 }
+                writeFile(entry)
                 zip.closeEntry()
                 items.put(JSONObject().apply {
                     put("path", name)
-                    put("bytes", bytes)
+                    put("bytes", budget.bytes)
                     put("sha256", digest.digest().joinToString("") { "%02x".format(it) })
                 })
             }
-            addFile("data.json") { payload.inputStream() }
+            addFile("data.json") { entry ->
+                val writer = JsonWriter(entry.bufferedWriter(Charsets.UTF_8))
+                writer.beginObject()
+                writer.name("schemaVersion").value(BACKUP_SCHEMA_VERSION.toLong())
+                writer.name("pets").beginArray()
+                pets.forEach { writer.writeFields(petJson(it)) }
+                writer.endArray()
+                writer.name("careEntries").beginArray()
+                entries.forEach { writer.writeFields(careJson(it)) }
+                writer.endArray()
+                writer.name("settings").beginObject()
+                writer.name("themeMode").value(themeMode)
+                writer.name("selectedPetId").value(selectedPetId)
+                writer.endObject()
+                writer.endObject()
+                writer.flush()
+            }
             photos.forEach { (name, file) ->
-                addFile("photos/$name") { file.inputStream() }
+                addFile("photos/$name") { entry -> file.inputStream().use { it.copyTo(entry) } }
             }
             val manifest = JSONObject().apply {
                 put("formatVersion", 1)
@@ -135,10 +151,26 @@ class PetWorldBackupExporter(
                 put("createdAt", System.currentTimeMillis())
                 put("files", items)
             }.toString().toByteArray(Charsets.UTF_8)
+            limits.startFile("manifest.json").add(manifest.size)
             zip.putNextEntry(ZipEntry("manifest.json").apply { time = 0L })
             zip.write(manifest)
             zip.closeEntry()
         }
+    }
+
+    private fun JsonWriter.writeFields(fields: JSONObject) {
+        beginObject()
+        for (key in fields.keys()) {
+            name(key)
+            when (val field = fields.get(key)) {
+                JSONObject.NULL -> nullValue()
+                is Boolean -> value(field)
+                is Number -> value(field)
+                is String -> value(field)
+                else -> error("지원하지 않는 백업 필드입니다: $key")
+            }
+        }
+        endObject()
     }
 
     private fun JSONObject.putValue(key: String, value: Any?) {

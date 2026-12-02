@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
@@ -128,10 +129,10 @@ fun CareRecordList(
     onAdd: () -> Unit,
     onView: (String) -> Unit,
     modifier: Modifier = Modifier,
+    today: LocalDate = LocalDate.now(),
 ) {
     var showRangePicker by remember { mutableStateOf(false) }
     var showTypePicker by remember { mutableStateOf(false) }
-    val today = LocalDate.now()
     var limit by rememberSaveable(petId, selectedType?.name, selectedRange.name, today.toEpochDay()) {
         mutableStateOf(CARE_HISTORY_PAGE_SIZE)
     }
@@ -155,9 +156,8 @@ fun CareRecordList(
     val failure = (loadState as? HistoryLoadState.Failed)?.takeIf { it.request == request }
     val page = loaded?.page
     val listState = rememberLazyListState()
-    LaunchedEffect(petId, selectedType, selectedRange) {
-        listState.scrollToItem(0)
-    }
+    // Loading has too few rows for the saved scroll position. Keep it until the page is ready.
+    val placeholderListState = remember { LazyListState() }
     LaunchedEffect(loaded, request) {
         if (loaded?.request == request && page != null && page.entries.size < page.totalCount) {
             val threshold = (page.entries.size + 3 - 5).coerceAtLeast(0)
@@ -169,7 +169,7 @@ fun CareRecordList(
 
     LazyColumn(
         modifier = modifier,
-        state = listState,
+        state = if (page == null) placeholderListState else listState,
         verticalArrangement = Arrangement.spacedBy(PetSpacing.small),
     ) {
         item(key = "record-title") {
@@ -415,6 +415,7 @@ fun CareRecordDetail(
     onEdit: () -> Unit,
     onDelete: suspend (String, String) -> Result<Unit>,
     onDeleted: () -> Unit,
+    backLabel: String = "목록으로",
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -476,7 +477,7 @@ fun CareRecordDetail(
         label = "기록 삭제", enabled = !deleting,
         onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth(),
     )
-    PetSecondaryButton(label = "목록으로", onClick = onBack,
+    PetSecondaryButton(label = backLabel, onClick = onBack,
         enabled = !deleting, modifier = Modifier.fillMaxWidth())
 
     if (confirmDelete) {
@@ -572,10 +573,9 @@ internal fun weightTrendData(records: List<CareEntity>): WeightTrendData {
     )
 }
 
-internal fun weightAxisDate(record: CareEntity): String {
-    val zone = runCatching { ZoneId.of(record.timezoneId) }.getOrDefault(ZoneId.systemDefault())
-    return Instant.ofEpochMilli(record.occurredAt).atZone(zone)
-        .format(DateTimeFormatter.ofPattern("M/d", Locale.KOREAN))
+internal fun weightAxisDate(record: CareEntity, includeYear: Boolean = false): String {
+    val pattern = if (includeYear) "yyyy.M.d" else "M/d"
+    return record.localDate().format(DateTimeFormatter.ofPattern(pattern, Locale.KOREAN))
 }
 
 @Composable
@@ -585,8 +585,9 @@ fun CareStatisticsScreen(
     period: CareRange,
     onPeriodChange: (CareRange) -> Unit,
     expandedLayout: Boolean = false,
+    today: LocalDate = LocalDate.now(),
 ) {
-    val selected = records.filter { period.accepts(it) }
+    val selected = remember(records, period, today) { records.filter { period.accepts(it, today) } }
     val weights = weightTrendData(selected)
     val summaryTypes = CareType.entries.filter { it != CareType.WEIGHT }
     val twoColumns = !expandedLayout && LocalConfiguration.current.screenWidthDp >= 360 &&
@@ -632,16 +633,24 @@ fun CareStatisticsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (weights.entries.size >= 2) {
+                    val first = weights.entries.first()
+                    val startGrams = requireNotNull(first.weightGrams)
+                    val change = requireNotNull(latest.weightGrams) - startGrams
+                    val crossesYear = first.localDate().year != latest.localDate().year
+                    Text(
+                        "시작 ${milliText(startGrams)}kg · 변화 ${formatWeightDifference(change)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     WeightTrend(weights.entries)
                     Row(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            weightAxisDate(weights.entries.first()),
+                            weightAxisDate(first, includeYear = crossesYear),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            weightAxisDate(weights.entries.last()),
+                            weightAxisDate(latest, includeYear = crossesYear),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.End,

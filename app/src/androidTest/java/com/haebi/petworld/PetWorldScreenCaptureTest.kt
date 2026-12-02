@@ -32,10 +32,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
-import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import java.util.UUID
 
 /**
@@ -268,16 +266,37 @@ class PetWorldScreenCaptureTest {
     }
 
     private fun verifyCareHomeChecklist() {
-        val water = runBlocking {
-            database.careDao().historyFirst("cat", CareType.WATER.name, limit = 1).single()
+        runBlocking {
+            val water = database.careDao().historyFirst("cat", CareType.WATER.name, limit = 1).single()
+            val observedAt = LocalDate.of(2024, 3, 10).atTime(12, 5)
+                .atZone(ZoneId.of(water.timezoneId)).toInstant().toEpochMilli()
+            assertEquals(1, database.careDao().update(water.copy(occurredAt = observedAt)))
+
+            val pet = requireNotNull(database.petDao().find("cat"))
+            assertEquals(1, database.petDao().update(pet.copy(
+                nextVaccinationDate = "2027-04-17",
+                clinicName = "나비 동물병원",
+                clinicPhone = "02-123-4567",
+            )))
         }
-        val recordedAt = Instant.ofEpochMilli(water.occurredAt).atZone(ZoneId.of(water.timezoneId))
-            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.KOREAN))
         val diagnostics = File(root, "diagnostics").apply { mkdirs() }
 
         ActivityScenario.launch(MainActivity::class.java).use {
             mustSee("나비의 하루")
-            ensureVisible("마지막 $recordedAt")
+            ensureVisible("마지막 2024/3/10 12:05")
+            tap("마지막 2024/3/10 12:05", description = "마지막 음수 2024-03-10 12:05")
+            mustSee("음수 기록")
+            mustSee("120mL")
+            ensureVisible("2024-03-10 12:05")
+            device.pressBack()
+
+            tap("건강")
+            ensureVisible("접종·병원")
+            ensureVisible("다음 접종일")
+            ensureVisible("나비 동물병원 · 02-123-4567")
+            ensureVisible("병원 전화 앱 열기")
+            tap("홈")
+            mustSee("나비의 하루")
             assertVaccinationHistoryChecked(false)
             tap("접종 이력 확인")
             runBlocking {
@@ -717,12 +736,13 @@ class PetWorldScreenCaptureTest {
         throw IllegalStateException("화면 텍스트가 없습니다: $text (diagnostics/$id)")
     }
 
-    private fun tap(text: String, scrollArea: Rect? = null) {
+    private fun tap(text: String, scrollArea: Rect? = null, description: String? = null) {
+        val selector = description?.let { By.desc(it) } ?: By.text(text)
         var lastError: StaleObjectException? = null
         for (attempt in 0 until 12) {
             dismissSystemAnr()
             device.waitForIdle()
-            val found = device.wait(Until.findObject(By.text(text)), 1_500)
+            val found = device.wait(Until.findObject(selector), 1_500)
             if (found != null) {
                 try {
                     found.click()

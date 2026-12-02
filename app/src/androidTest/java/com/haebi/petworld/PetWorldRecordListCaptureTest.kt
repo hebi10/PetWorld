@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import android.content.Context
@@ -103,6 +104,7 @@ class PetWorldRecordListCaptureTest {
                     seen("120mL")
                     tap("목록으로")
                     seen("기록 6건")
+                    if (mode == ThemeMode.LIGHT) verifyHistoryKeepsItsLoadedPage()
                 }
                 assertTrue(File(folder, "S11-record-list.png").isFile)
                 assertTrue(File(folder, "S13-range-picker.png").isFile)
@@ -117,6 +119,38 @@ class PetWorldRecordListCaptureTest {
                 preferences.selectPet(null)
                 preferences.setThemeMode(ThemeMode.SYSTEM)
             }
+        }
+    }
+
+    private fun verifyHistoryKeepsItsLoadedPage() {
+        val now = System.currentTimeMillis()
+        runBlocking {
+            val extra = (1..65).map { index ->
+                CareDraft(
+                    petId = "ui03-cat",
+                    type = CareType.WATER,
+                    occurredAt = now - (20L + index) * 60_000L,
+                    timezoneId = ZoneId.systemDefault().id,
+                    amount = (1_000 + index).toString(),
+                ).toEntity(now = now)
+            }
+            database.careDao().insertAll(extra)
+        }
+        seen("기록 71건")
+        val olderRecord = "1058mL"
+        val row = By.text(olderRecord)
+        for (attempt in 1..40) {
+            if (device.hasObject(row)) break
+            val timeline = checkNotNull(device.findObject(By.scrollable(true)))
+            timeline.scroll(Direction.DOWN, 0.85f)
+            device.waitForIdle()
+            if (!device.hasObject(row)) device.wait(Until.hasObject(row), 200L)
+        }
+        tap(olderRecord)
+        seen("음수 기록")
+        device.pressBack()
+        check(device.wait(Until.hasObject(row), 12_000L)) {
+            "상세 화면에서 돌아왔을 때 이전에 불러온 기록 위치가 유지되지 않았습니다."
         }
     }
 
