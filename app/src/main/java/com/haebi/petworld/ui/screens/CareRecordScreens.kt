@@ -59,7 +59,6 @@ import com.haebi.petworld.data.milliText
 import com.haebi.petworld.data.summarizeCare
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.PetPhotoStore
-import com.haebi.petworld.ui.components.PetAvatar
 import com.haebi.petworld.ui.components.PetEmptyState
 import com.haebi.petworld.ui.components.PetPrimaryButton
 import com.haebi.petworld.ui.components.PetSecondaryButton
@@ -409,6 +408,7 @@ fun CareRecordRow(record: CareEntity, onClick: () -> Unit) {
 
 @Composable
 fun CareRecordDetail(
+    petName: String,
     record: CareEntity,
     photoStore: PetPhotoStore,
     onBack: () -> Unit,
@@ -417,12 +417,12 @@ fun CareRecordDetail(
     onDeleted: () -> Unit,
     backLabel: String = "목록으로",
 ) {
-    var confirmDelete by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember(record.petId, record.id, record.updatedAt) { mutableStateOf(false) }
+    var deleting by remember(record.petId, record.id, record.updatedAt) { mutableStateOf(false) }
+    var error by remember(record.petId, record.id, record.updatedAt) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val type = CareType.valueOf(record.type)
-    Text("${type.label} 기록", style = MaterialTheme.typography.headlineMedium)
+    Text("${petName}의 ${type.label} 기록", style = MaterialTheme.typography.headlineMedium)
     PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Text(
             if (type == CareType.WATER) "음수량" else "기록 값",
@@ -445,7 +445,7 @@ fun CareRecordDetail(
         PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             if (record.photoFile != null) {
                 Text("관찰 사진", style = MaterialTheme.typography.labelLarge)
-                PetAvatar(photoStore, "관찰 사진", record.photoFile, size = 112.dp)
+                ObservationPhoto(photoStore, record.photoFile, "${petName}의 ${type.label} 관찰 사진")
             }
             if (record.photoFile != null && record.note.isNotBlank()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -483,7 +483,7 @@ fun CareRecordDetail(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { if (!deleting) confirmDelete = false },
-            title = { Text("이 기록을 삭제할까요?") },
+            title = { Text("${petName}의 ${type.label} 기록을 삭제할까요?") },
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RectangleShape,
             text = {

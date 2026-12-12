@@ -78,7 +78,7 @@ class PetWorldRecordListCaptureTest {
                     capture(folder, "S11-filter-reset")
 
                     tap("120mL")
-                    seen("음수 기록")
+                    seen("나비의 음수 기록")
                     seen("발생 시각")
                     seen("시간대")
                     seen(ZoneId.systemDefault().id)
@@ -92,9 +92,9 @@ class PetWorldRecordListCaptureTest {
                     seen("120")
                     capture(folder, "S12-record-edit")
                     tap("닫기")
-                    seen("음수 기록")
+                    seen("나비의 음수 기록")
                     tap("기록 삭제")
-                    seen("이 기록을 삭제할까요?")
+                    seen("나비의 음수 기록을 삭제할까요?")
                     seen("삭제 대상 · 음수 기록")
                     seen("기록 값")
                     seen("120mL")
@@ -147,7 +147,7 @@ class PetWorldRecordListCaptureTest {
             if (!device.hasObject(row)) device.wait(Until.hasObject(row), 200L)
         }
         tap(olderRecord)
-        seen("음수 기록")
+        seen("나비의 음수 기록")
         device.pressBack()
         check(device.wait(Until.hasObject(row), 12_000L)) {
             "상세 화면에서 돌아왔을 때 이전에 불러온 기록 위치가 유지되지 않았습니다."

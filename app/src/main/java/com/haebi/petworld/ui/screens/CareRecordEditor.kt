@@ -477,6 +477,12 @@ fun CareRecordEditor(
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium)
             }
+            Text(
+                "저장 대상 · ${pet.name}",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
             PetPrimaryButton(
                 label = if (saving) "저장 중..." else if (existing == null) "기록 저장" else "변경 저장",
                 enabled = !saving, modifier = Modifier.fillMaxWidth(),

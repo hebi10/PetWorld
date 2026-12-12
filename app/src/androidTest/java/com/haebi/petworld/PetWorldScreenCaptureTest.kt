@@ -168,10 +168,10 @@ class PetWorldScreenCaptureTest {
                 mustSee("기록 6건")
                 val row = device.wait(Until.findObject(By.text("120mL")), 3000)
                 checkNotNull(row) { "음수 기록 카드를 찾지 못했습니다." }.click()
-                mustSee("음수 기록")
+                mustSee("나비의 음수 기록")
                 val layout = context.resources.configuration
                 val detailScrollArea = if (useExpandedPetLayout(layout.screenWidthDp, layout.fontScale)) {
-                    val detail = By.scrollable(true).hasDescendant(By.text("음수 기록"))
+                    val detail = By.scrollable(true).hasDescendant(By.text("나비의 음수 기록"))
                     checkNotNull(device.wait(Until.findObject(detail), 3_000)) {
                         "음수 기록 상세 스크롤 영역을 찾지 못했습니다."
                     }.visibleBounds
@@ -184,7 +184,7 @@ class PetWorldScreenCaptureTest {
                 ensureVisible("시간대", detailScrollArea)
                 scrollToTop(scrollArea = detailScrollArea)
                 shot(folder, "S12-record-detail")
-                assertExpandedPaneOrder("나비의 생활 기록", "음수 기록", folder, "UI10D-record-detail-wide")
+                assertExpandedPaneOrder("나비의 생활 기록", "나비의 음수 기록", folder, "UI10D-record-detail-wide")
                 ensureVisible("작성 시각", detailScrollArea)
                 ensureVisible("수정 내역 없음", detailScrollArea)
                 shot(folder, "UI10E-record-detail-metadata")
@@ -194,7 +194,7 @@ class PetWorldScreenCaptureTest {
                 assertCareFormMaxWidth(folder, "S12-record-edit", "음수", edit = true)
                 tap("닫기")
                 tap("기록 삭제", detailScrollArea)
-                mustSee("이 기록을 삭제할까요?")
+                mustSee("나비의 음수 기록을 삭제할까요?")
                 mustSee("삭제 대상 · 음수 기록")
                 mustSee("기록 값")
                 mustSee("120mL")
@@ -300,7 +300,7 @@ class PetWorldScreenCaptureTest {
             mustSee("나비의 하루")
             ensureVisible("마지막 2024/3/10 12:05")
             tap("마지막 2024/3/10 12:05", description = "마지막 음수 2024-03-10 12:05")
-            mustSee("음수 기록")
+            mustSee("나비의 음수 기록")
             mustSee("120mL")
             ensureVisible("2024-03-10 12:05")
             tap("홈으로")
