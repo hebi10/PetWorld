@@ -272,6 +272,64 @@ class FirebaseDevIsolatedSdkEmulatorTest {
         }
     }
 
+    @Test
+    fun twentyOfflineRecordsReachSecondClientWithoutOverwriteOrCrossAccountRead() = runBlocking {
+        val context = fixtureContext()
+        val writer = Fixture(context, "offline-writer", true)
+        val reader = Fixture(context, "online-reader", true)
+        try {
+            val subject = "qa-" + UUID.randomUUID()
+            val uid = writer.signIn(subject)
+            assertEquals(uid, reader.signIn(subject))
+            val now = 1_700_000_000_000L
+            writer.db.document("users/$uid").set(userDoc()).awaitQa()
+            val path = "users/$uid/pets/cat"
+            val pet = mapOf(
+                "id" to "cat", "schemaVersion" to 1L, "revision" to 0L,
+                "name" to "나비", "species" to "CAT", "isArchived" to false,
+                "createdAtMs" to now, "updatedAtMs" to now,
+                "vaccinationHistoryChecked" to true, "nextVaccinationDate" to "2027-01-20",
+                "firstCheckupBooked" to true, "clinicName" to "동물병원", "clinicPhone" to "02-123-4567",
+            )
+            writer.db.document(path).set(pet).awaitQa()
+            val remotePet = reader.db.document(path)
+            assertEquals(pet, remotePet.get(Source.SERVER).awaitQa().data)
+            val records = reader.db.collection("$path/records")
+            writer.db.disableNetwork().awaitQa()
+            val offline = (0 until 20).associate { i ->
+                val id = "record-$i"
+                val fields = mapOf<String, Any>(
+                    "id" to id, "petId" to "cat", "schemaVersion" to 1L, "revision" to 0L,
+                    "type" to "ELIMINATION", "eliminationKind" to "STOOL",
+                    "stoolCondition" to if (i % 2 == 0) "FORMED" else "SOFT", "eliminationCount" to 1L,
+                    "occurredAtMs" to now + i, "timezoneId" to "Asia/Seoul",
+                    "note" to "검증 $i", "createdAtMs" to now + i, "updatedAtMs" to now + i,
+                )
+                id to fields
+            }
+            val pending = offline.map { (id, fields) -> writer.db.document("$path/records/$id").set(fields) }
+            assertTrue(pending.none { it.isComplete })
+            assertTrue(records.get(Source.SERVER).awaitQa().documents.isEmpty())
+            val stale = writer.db.document(path).update(mapOf("revision" to 1L, "name" to "오프라인 변경"))
+            remotePet.update(mapOf("revision" to 1L, "name" to "먼저 저장")).awaitQa()
+            writer.db.enableNetwork().awaitQa()
+            pending.forEach { it.awaitQa() }
+            assertDenied { stale.awaitQa() }
+            writer.db.waitForPendingWrites().awaitQa()
+            assertEquals("먼저 저장", remotePet.get(Source.SERVER).awaitQa().getString("name"))
+            val actual = records.get(Source.SERVER).awaitQa().documents
+            assertEquals(20, actual.size)
+            assertEquals(offline, actual.associate { it.id to it.data })
+            reader.auth.signOut()
+            assertDenied { records.get(Source.SERVER).awaitQa() }
+            assertTrue(uid != reader.signIn("qa-" + UUID.randomUUID()))
+            assertDenied { records.get(Source.SERVER).awaitQa() }
+        } finally {
+            writer.finish()
+            reader.finish()
+        }
+    }
+
     private fun userDoc() = mapOf("schemaVersion" to 1L,"createdAtMs" to 1_700_000_000_000L,
         "migrationState" to "pending","revision" to 0L)
 

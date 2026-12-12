@@ -16,6 +16,7 @@ python3 - <<'PY'
 import pathlib
 import xml.etree.ElementTree as ET
 expected = {
+    "twentyOfflineRecordsReachSecondClientWithoutOverwriteOrCrossAccountRead",
     "sameAccountBindingAndRealRulesRejectOtherAccountAndGuest",
     "pendingWritesMustBeAcknowledgedBeforeMemorySessionClosesAndLegacyDataStays",
 }
@@ -30,6 +31,6 @@ for path in pathlib.Path("app/build/outputs/androidTest-results/connected").rglo
                 not any(case.find(kind) is not None for kind in ("failure", "error", "skipped"))
             ]
 if set(results) != expected or any(not all(runs) for runs in results.values()):
-    raise SystemExit("Required two actual SDK tests did not both pass")
-print("Verified both isolated Android SDK scenarios executed and passed.")
+    raise SystemExit("At least one required Android SDK scenario did not pass")
+print("Verified all three isolated Android SDK scenarios executed and passed.")
 PY
