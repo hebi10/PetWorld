@@ -47,12 +47,41 @@ data class BackupPreview internal constructor(
  * Reads and validates an encrypted backup before touching live Room rows or photo files.
  * Restore revalidates the selected archive and journals the current data before changing it.
  */
+data class PetWorldBackupInspection(
+    val pets: List<PetEntity>,
+    val records: List<CareEntity>,
+    val selectedPetId: String?,
+    val photoSha256: Map<String, String>,
+)
+
 class PetWorldBackupRestorer(
     private val context: Context,
     private val database: PetWorldDatabase = PetWorldDatabase.get(context),
     private val preferences: ThemePreferences = ThemePreferences(context),
     private val codec: EncryptedBackupCodec = EncryptedBackupCodec(),
 ) {
+    suspend fun inspectFromUri(source: Uri, password: CharArray): PetWorldBackupInspection =
+        withContext(Dispatchers.IO) {
+            openBackup(source).use { inspectStreamWithoutRestore(it, password) }
+        }
+
+    suspend fun inspectStreamWithoutRestore(source: InputStream, password: CharArray):
+        PetWorldBackupInspection = withVerifiedArchive(source, password) { archive ->
+            val hashes = archive.photos.mapValues { (_, file) ->
+                val digest = MessageDigest.getInstance("SHA-256")
+                file.inputStream().buffered().use { input ->
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val length = input.read(buffer)
+                        if (length < 0) break
+                        if (length > 0) digest.update(buffer, 0, length)
+                    }
+                }
+                digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            }
+            PetWorldBackupInspection(archive.pets, archive.entries, archive.selectedPet, hashes)
+        }
+
     suspend fun previewFromUri(source: Uri, password: CharArray): BackupPreview = withContext(Dispatchers.IO) {
         openBackup(source).use { previewFromStream(it, password) }
     }

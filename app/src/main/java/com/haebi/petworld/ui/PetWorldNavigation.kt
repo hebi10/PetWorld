@@ -1,6 +1,7 @@
 package com.haebi.petworld.ui
 
 import android.net.Uri
+import com.haebi.petworld.data.account.LocalAccountScopeResolver
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
@@ -139,7 +140,21 @@ fun PetWorldApp(
     restoring: Boolean,
     backupUi: PetBackupUiState,
     onPickRestore: () -> Unit,
+    guestScope: Boolean = true,
 ) {
+    val context = LocalContext.current
+    val accountIntent = remember(context) { LocalAccountScopeResolver.accountIntent(context) }
+    val onOpenAccount: (() -> Unit)? = if (accountIntent != null) {
+        {
+            try {
+                context.startActivity(accountIntent)
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, "계정 화면을 열 수 없습니다.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    } else {
+        null
+    }
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val fontScale = LocalDensity.current.fontScale
     val compactUi = useCompactPetLayout(screenWidthDp, fontScale)
@@ -384,6 +399,8 @@ fun PetWorldApp(
                         onBack = { showManager = false },
                     )
                     current == null -> PetWelcomeScreen(
+                        allowGuestBackup = guestScope,
+                        onOpenAccount = onOpenAccount,
                         onLocatePhoto = ::locatePhoto,
                         archivedCount = petState.profiles.count { it.isArchived },
                         onStart = { openEditor(null, returnToManager = false) },
@@ -559,6 +576,8 @@ fun PetWorldApp(
                                 expandedLayout = expandedUi,
                             )
                             PrimaryTab.MORE -> SettingsContent(
+                                guestScope = guestScope,
+                                onOpenAccount = onOpenAccount,
                                 onLocatePhoto = ::locatePhoto,
                                 themeMode = themeMode,
                                 profileCount = petState.profiles.size,
@@ -686,6 +705,8 @@ private fun FeaturePlaceholder(title: String, description: String) {
 
 @Composable
 private fun SettingsContent(
+    guestScope: Boolean,
+    onOpenAccount: (() -> Unit)?,
     onLocatePhoto: (String, String?) -> Unit,
     themeMode: ThemeMode,
     profileCount: Int,
@@ -701,6 +722,9 @@ private fun SettingsContent(
         LocalDensity.current.fontScale,
     )
     Text("설정", style = MaterialTheme.typography.headlineLarge)
+    if (onOpenAccount != null) {
+        PetSecondaryButton(if (guestScope) "계정으로 로그인" else "계정 및 동기화 관리", onClick = onOpenAccount)
+    }
     PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -790,7 +814,11 @@ private fun SettingsContent(
             }
         }
     }
-    PetBackupSection(backupUi, onPickRestore, onLocatePhoto)
+    if (guestScope) {
+        PetBackupSection(backupUi, onPickRestore, onLocatePhoto)
+    } else {
+        Text("계정별 암호화 백업·복원은 검증 완료 후 제공됩니다.")
+    }
     PetSecondaryButton(
         label = "개인정보처리방침",
         modifier = Modifier.fillMaxWidth(),

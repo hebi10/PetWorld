@@ -63,6 +63,8 @@ fun PetWelcomeScreen(
     onManageArchived: () -> Unit,
     backupUi: PetBackupUiState,
     onPickRestore: () -> Unit,
+    allowGuestBackup: Boolean = true,
+    onOpenAccount: (() -> Unit)? = null,
     onLocatePhoto: (String, String?) -> Unit,
 ) {
     Column(
@@ -79,22 +81,32 @@ fun PetWelcomeScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        if (allowGuestBackup && onOpenAccount != null) {
+            PetSecondaryButton("Google 계정으로 시작", onClick = onOpenAccount)
+            Text("기존 비회원 기록은 자동으로 계정에 복사되지 않습니다.")
+        } else if (onOpenAccount != null) {
+            PetSecondaryButton("계정 및 동기화 관리", onClick = onOpenAccount)
+        }
         PetPrimaryButton(
             label = "반려동물 등록",
             onClick = onStart,
             modifier = Modifier.fillMaxWidth(),
         )
-        PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-            Text("먼저 반려동물을 등록해 주세요", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "이름과 종만 입력하면 시작할 수 있습니다. 나머지 정보는 나중에 수정할 수 있습니다.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                "프로필은 이 기기에 보관됩니다. 별도 계정이나 로그인은 필요하지 않습니다.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (allowGuestBackup) {
+            PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                Text("먼저 반려동물을 등록해 주세요", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "이름과 종만 입력하면 시작할 수 있습니다. 나머지 정보는 나중에 수정할 수 있습니다.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "프로필은 이 기기에 보관됩니다. 별도 계정이나 로그인은 필요하지 않습니다.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Text("이 계정의 프로필은 비회원 기록과 따로 보관됩니다.")
         }
         if (archivedCount > 0) {
             PetSecondaryButton(
@@ -103,7 +115,7 @@ fun PetWelcomeScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        PetBackupSection(backupUi, onPickRestore, onLocatePhoto, canExport = archivedCount > 0)
+        if (allowGuestBackup) PetBackupSection(backupUi, onPickRestore, onLocatePhoto, canExport = archivedCount > 0)
     }
 }
 

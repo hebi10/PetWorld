@@ -1,6 +1,16 @@
 package com.haebi.petworld.data.room
 
 import android.content.Context
+import com.haebi.petworld.data.account.LocalAccountScope
+import com.haebi.petworld.data.account.databaseFileName
+import com.haebi.petworld.data.sync.SyncOutboxDao
+import com.haebi.petworld.data.sync.SyncOutboxEntry
+import com.haebi.petworld.data.sync.SyncInboundDao
+import com.haebi.petworld.data.sync.SyncInboundEntry
+import com.haebi.petworld.data.sync.SyncScanDao
+import com.haebi.petworld.data.sync.SyncScanState
+import com.haebi.petworld.data.sync.SyncPhotoDao
+import com.haebi.petworld.data.sync.SyncPhotoEntry
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -88,6 +98,9 @@ data class CareEntity(
 
 @Dao
 interface PetDao {
+    @Query("SELECT EXISTS(SELECT 1 FROM pets WHERE photo_file = :name)")
+    suspend fun referencesPhoto(name: String): Boolean
+
     @Query("SELECT COUNT(*) FROM pets")
     suspend fun countAll(): Int
 
@@ -123,6 +136,9 @@ data class CareHistoryIndex(
 
 @Dao
 interface CareDao {
+    @Query("SELECT EXISTS(SELECT 1 FROM care_entries WHERE photo_file = :name)")
+    suspend fun referencesPhoto(name: String): Boolean
+
     @Query(
         "SELECT photo_file FROM pets WHERE photo_file IS NOT NULL " +
             "UNION SELECT photo_file FROM care_entries WHERE photo_file IS NOT NULL"
@@ -236,38 +252,163 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
 
 val MIGRATION_2_3 = object : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("ALTER TABLE pets ADD COLUMN vaccination_history_checked INTEGER NOT NULL DEFAULT 0")
-        db.execSQL("ALTER TABLE pets ADD COLUMN next_vaccination_date TEXT")
-        db.execSQL("ALTER TABLE pets ADD COLUMN first_checkup_booked INTEGER NOT NULL DEFAULT 0")
-        db.execSQL("ALTER TABLE pets ADD COLUMN clinic_name TEXT NOT NULL DEFAULT ''")
-        db.execSQL("ALTER TABLE pets ADD COLUMN clinic_phone TEXT NOT NULL DEFAULT ''")
-        db.execSQL("ALTER TABLE care_entries ADD COLUMN stool_condition TEXT")
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS `sync_outbox` (
+                `sequence` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `op_id` TEXT NOT NULL,
+                `account_key` TEXT NOT NULL,
+                `entity_kind` TEXT NOT NULL,
+                `pet_id` TEXT NOT NULL,
+                `entity_id` TEXT NOT NULL,
+                `operation` TEXT NOT NULL,
+                `before_json` TEXT,
+                `after_json` TEXT,
+                `expected_revision` INTEGER,
+                `created_at` INTEGER NOT NULL,
+                `status` TEXT NOT NULL,
+                `attempt` INTEGER NOT NULL
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_sync_outbox_op_id` ON `sync_outbox` (`op_id`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_outbox_account_key_sequence` ON `sync_outbox` (`account_key`, `sequence`)")
+    }
+}
+
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS `sync_inbound` (
+                `sequence` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `account_key` TEXT NOT NULL,
+                `entity_kind` TEXT NOT NULL,
+                `pet_id` TEXT NOT NULL,
+                `entity_id` TEXT NOT NULL,
+                `revision` INTEGER NOT NULL,
+                `payload_digest` TEXT NOT NULL,
+                `remote_json` TEXT NOT NULL,
+                `local_json` TEXT,
+                `tombstone` INTEGER NOT NULL,
+                `status` TEXT NOT NULL
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `idx_sync_inbound_identity` ON `sync_inbound` (`account_key`, `entity_kind`, `pet_id`, `entity_id`, `revision`, `payload_digest`)")
+    }
+}
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS `sync_scan` (
+                `account_key` TEXT NOT NULL PRIMARY KEY,
+                `round` INTEGER NOT NULL,
+                `pet_cursor` TEXT,
+                `pending_parents_json` TEXT NOT NULL,
+                `record_cursor` TEXT,
+                `root_exhausted` INTEGER NOT NULL
+            )""".trimIndent()
+        )
+    }
+}
+
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS `sync_photos` (
+                `account_key` TEXT NOT NULL,
+                `pet_id` TEXT NOT NULL,
+                `file_name` TEXT NOT NULL,
+                `sha256` TEXT,
+                `size_bytes` INTEGER,
+                `width` INTEGER,
+                `height` INTEGER,
+                `status` TEXT NOT NULL,
+                `retired` INTEGER NOT NULL,
+                PRIMARY KEY(`account_key`, `pet_id`, `file_name`)
+            )""".trimIndent()
+        )
+    }
+}
+
+// Build 11 and the development builds used different v3 schemas. Both may reach v6.
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // The original outbox DDL uses IF NOT EXISTS for the table and both indices.
+        MIGRATION_2_3.migrate(db)
+        fun columns(table: String) = db.query("PRAGMA table_info($table)").use { rows ->
+            val name = rows.getColumnIndexOrThrow("name")
+            buildSet { while (rows.moveToNext()) add(rows.getString(name)) }
+        }
+        val pets = columns("pets")
+        if ("vaccination_history_checked" !in pets) {
+            db.execSQL("ALTER TABLE pets ADD COLUMN vaccination_history_checked INTEGER NOT NULL DEFAULT 0")
+        }
+        if ("next_vaccination_date" !in pets) {
+            db.execSQL("ALTER TABLE pets ADD COLUMN next_vaccination_date TEXT")
+        }
+        if ("first_checkup_booked" !in pets) {
+            db.execSQL("ALTER TABLE pets ADD COLUMN first_checkup_booked INTEGER NOT NULL DEFAULT 0")
+        }
+        if ("clinic_name" !in pets) {
+            db.execSQL("ALTER TABLE pets ADD COLUMN clinic_name TEXT NOT NULL DEFAULT ''")
+        }
+        if ("clinic_phone" !in pets) {
+            db.execSQL("ALTER TABLE pets ADD COLUMN clinic_phone TEXT NOT NULL DEFAULT ''")
+        }
+        if ("stool_condition" !in columns("care_entries")) {
+            db.execSQL("ALTER TABLE care_entries ADD COLUMN stool_condition TEXT")
+        }
     }
 }
 
 @Database(
-    entities = [PetEntity::class, CareEntity::class],
-    version = 3,
+    entities = [PetEntity::class, CareEntity::class, SyncOutboxEntry::class,
+        SyncInboundEntry::class, SyncScanState::class, SyncPhotoEntry::class],
+    version = 7,
     exportSchema = false,
 )
 abstract class PetWorldDatabase : RoomDatabase() {
     abstract fun petDao(): PetDao
     abstract fun careDao(): CareDao
+    abstract fun syncOutboxDao(): SyncOutboxDao
+    abstract fun syncInboundDao(): SyncInboundDao
+    abstract fun syncScanDao(): SyncScanDao
+    abstract fun syncPhotoDao(): SyncPhotoDao
 
     companion object {
-        private const val DATABASE_NAME = "petworld_profiles.db"
-        @Volatile private var instance: PetWorldDatabase? = null
+        private val instances = mutableMapOf<String, PetWorldDatabase>()
+        private val cleanupReserved = mutableSetOf<String>()
 
-        fun get(context: Context): PetWorldDatabase =
-            instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
+        fun get(context: Context): PetWorldDatabase = get(context, LocalAccountScope.Guest)
+
+        @Synchronized
+        fun get(context: Context, scope: LocalAccountScope): PetWorldDatabase {
+            val name = scope.databaseFileName
+            check(name !in cleanupReserved) { "Account database is reserved for local cleanup." }
+            return instances.getOrPut(name) {
+                Room.databaseBuilder(
                     context.applicationContext,
                     PetWorldDatabase::class.java,
-                    DATABASE_NAME,
+                    name,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
-                    .also { instance = it }
             }
+        }
+
+        @Synchronized
+        fun closeScope(scope: LocalAccountScope) {
+            instances.remove(scope.databaseFileName)?.close()
+        }
+
+        /** Requires the account-switch coordinator to have drained its old holders.
+         * Never close a live instance implicitly. Keep the process reservation across retries.
+         */
+        @Synchronized
+        internal fun reserveClosedAccountForCleanup(scope: LocalAccountScope.SignedIn): Boolean {
+            val name = scope.databaseFileName
+            if (instances.containsKey(name)) return false
+            cleanupReserved.add(name)
+            return true
+        }
     }
 }
