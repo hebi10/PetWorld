@@ -53,6 +53,15 @@ class CareModelsTest {
         assertNotNull(CareValidation.error(draft(CareType.FOOD, "1.1234"), now))
     }
 
+    @Test fun mealQuantityErrorsNameTheInputThatNeedsCorrection() {
+        val meal = draft(CareType.FOOD, "")
+        assertEquals("제공량을 올바르게 입력해 주세요.", CareValidation.error(meal, now))
+        assertEquals(FoodPortionError.PROVIDED_AMOUNT, CareValidation.foodPortionError(meal))
+        val invalidConsumption = meal.copy(amount = "40", consumedAmount = "50")
+        assertEquals("섭취량은 0 이상, 제공량 이하여야 합니다.", CareValidation.error(invalidConsumption, now))
+        assertEquals(FoodPortionError.CONSUMED_OUT_OF_RANGE, CareValidation.foodPortionError(invalidConsumption))
+    }
+
     @Test fun waterMissingAndMeasuredZeroStayDifferent() {
         val unknown = draft(CareType.WATER, "").copy(waterMeasured = false).toEntity(now = now)
         val measuredZero = draft(CareType.WATER, "0").toEntity(now = now)
@@ -74,6 +83,44 @@ class CareModelsTest {
         assertNotNull(CareValidation.error(future, now))
         assertNull(CareValidation.error(draft(CareType.ACTIVITY, "30"), now))
         assertNotNull(CareValidation.error(draft(CareType.ELIMINATION, "0"), now))
+    }
+
+
+    @Test fun latestRecordUsesOccurrenceAndOnlyTheSelectedPet() {
+        val earliest = draft(CareType.FOOD).copy(occurredAt = now - 10_000L).toEntity(now = now)
+        val latestMeal = draft(CareType.FOOD).toEntity(now = now - 500L)
+        val foreignMeal = latestMeal.copy(petId = "pet-b", occurredAt = now, createdAt = now)
+        val water = draft(CareType.WATER).toEntity(now = now)
+
+        val latest = latestCareByType(listOf(earliest, foreignMeal, water, latestMeal), "pet-a")
+
+        assertEquals(mapOf("FOOD" to latestMeal, "WATER" to water), latest)
+        assertTrue(latestCareByType(listOf(earliest), "pet-without-records").isEmpty())
+    }
+
+    @Test fun stoolConditionIsOptionalAndBelongsOnlyToStoolRecords() {
+        val stool = draft(CareType.ELIMINATION).copy(eliminationKind = EliminationKind.STOOL)
+        val observed = stool.copy(stoolCondition = StoolCondition.SOFT).toEntity(now = now)
+
+        assertEquals("SOFT", observed.stoolCondition)
+        assertEquals(StoolCondition.SOFT, observed.toDraft().stoolCondition)
+        assertEquals("대변 1회 · 무름", observed.displayValue())
+        assertNull(stool.toEntity(now = now).stoolCondition)
+        assertNull(observed.copy(stoolCondition = null).toDraft().stoolCondition)
+        assertNotNull(CareValidation.error(
+            stool.copy(eliminationKind = EliminationKind.URINE, stoolCondition = StoolCondition.SOFT), now
+        ))
+    }
+
+    @Test fun eliminationSummaryDistinguishesEachMissingKind() {
+        val urine = draft(CareType.ELIMINATION).toEntity(now = now)
+        val stool = draft(CareType.ELIMINATION, "2")
+            .copy(eliminationKind = EliminationKind.STOOL).toEntity(now = now)
+
+        assertEquals("소변 1회 · 대변 기록 없음", summarizeCare(CareType.ELIMINATION, listOf(urine)))
+        assertEquals("소변 기록 없음 · 대변 2회", summarizeCare(CareType.ELIMINATION, listOf(stool)))
+        assertEquals("소변 1회 · 대변 2회", summarizeCare(CareType.ELIMINATION, listOf(stool, urine)))
+        assertEquals("기록 없음", summarizeCare(CareType.ELIMINATION, emptyList()))
     }
 
     @Test fun summaryUsesOnlyCorrectRecordTypeAndDate() {

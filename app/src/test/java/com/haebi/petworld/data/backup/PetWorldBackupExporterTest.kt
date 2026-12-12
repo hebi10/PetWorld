@@ -9,9 +9,9 @@ import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
 import com.haebi.petworld.ui.theme.ThemeMode
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -43,9 +43,21 @@ class PetWorldBackupExporterTest {
         val password = "백업 확인용 비밀번호".toCharArray()
 
         try {
-            database.petDao().insert(pet("cat", photoName))
+            database.petDao().insert(pet("cat", photoName).copy(
+                vaccinationHistoryChecked = true,
+                nextVaccinationDate = "2026-12-05",
+                firstCheckupBooked = true,
+                clinicName = "우리동물병원",
+                clinicPhone = "02-123-4567",
+            ))
             database.petDao().insert(pet("dog", null))
-            database.careDao().insert(care("entry-1", "cat", photoName))
+            database.careDao().insert(care("entry-1", "cat", photoName).copy(
+                type = "ELIMINATION",
+                waterMl = null,
+                eliminationKind = "STOOL",
+                eliminationCount = 1,
+                stoolCondition = "FORMED",
+            ))
             database.careDao().insert(care("entry-2", "dog", null))
             preferences.setThemeMode(ThemeMode.DARK)
             preferences.selectPet("dog")
@@ -68,15 +80,26 @@ class PetWorldBackupExporterTest {
             verified.delete()
 
             val data = JSONObject(String(archive.getValue("data.json"), Charsets.UTF_8))
-            assertEquals(2, data.getJSONArray("pets").length())
-            assertEquals(2, data.getJSONArray("careEntries").length())
+            assertEquals(3, data.getInt("schemaVersion"))
+            val pets = data.getJSONArray("pets")
+            val entries = data.getJSONArray("careEntries")
+            assertEquals(2, pets.length())
+            assertEquals(2, entries.length())
+            val cat = pets.byId("cat")
+            assertTrue(cat.getBoolean("vaccinationHistoryChecked"))
+            assertEquals("2026-12-05", cat.getString("nextVaccinationDate"))
+            assertTrue(cat.getBoolean("firstCheckupBooked"))
+            assertEquals("우리동물병원", cat.getString("clinicName"))
+            assertEquals("02-123-4567", cat.getString("clinicPhone"))
+            assertEquals("FORMED", entries.byId("entry-1").getString("stoolCondition"))
+            assertEquals(120, entries.byId("entry-2").getInt("waterMl"))
             assertEquals("dog", data.getJSONObject("settings").getString("selectedPetId"))
             assertEquals("DARK", data.getJSONObject("settings").getString("themeMode"))
             assertTrue(bytes.contentEquals(archive.getValue("photos/$photoName")))
 
             val manifest = JSONObject(String(archive.getValue("manifest.json"), Charsets.UTF_8))
             assertEquals(1, manifest.getInt("formatVersion"))
-            assertEquals(2, manifest.getInt("schemaVersion"))
+            assertEquals(3, manifest.getInt("schemaVersion"))
             val items = manifest.getJSONArray("files")
             assertEquals(2, items.length())
             for (index in 0 until items.length()) {
@@ -113,6 +136,9 @@ class PetWorldBackupExporterTest {
             database.close()
         }
     }
+
+    private fun JSONArray.byId(id: String): JSONObject =
+        (0 until length()).map(::getJSONObject).first { it.getString("id") == id }
 
     private fun pet(id: String, photo: String?) = PetEntity(
         id = id, name = id, species = "CAT", breed = "",

@@ -15,6 +15,9 @@ enum class FoodKind(val label: String) {
 }
 enum class PortionUnit(val label: String) { G("g"), ML("mL") }
 enum class EliminationKind(val label: String) { URINE("소변"), STOOL("대변") }
+enum class StoolCondition(val label: String) {
+    FORMED("형태 있음"), SOFT("무름"), WATERY("물 같음"), HARD("딱딱함")
+}
 enum class ActivityKind(val label: String) {
     WALK("산책"), PLAY("놀이"), SLEEP("수면"), OTHER("기타")
 }
@@ -38,6 +41,7 @@ data class CareDraft(
     val note: String = "",
     val newPhotoUri: String? = null,
     val removePhoto: Boolean = false,
+    val stoolCondition: StoolCondition? = null,
 )
 
 private fun scaled(raw: String, factor: Int): Long? = runCatching {
@@ -46,7 +50,21 @@ private fun scaled(raw: String, factor: Int): Long? = runCatching {
         .longValueExact()
 }.getOrNull()
 
+internal enum class FoodPortionError(val message: String) {
+    PROVIDED_AMOUNT("제공량을 올바르게 입력해 주세요."),
+    CONSUMED_AMOUNT("섭취량을 올바르게 입력해 주세요."),
+    CONSUMED_OUT_OF_RANGE("섭취량은 0 이상, 제공량 이하여야 합니다."),
+}
+
 object CareValidation {
+    internal fun foodPortionError(draft: CareDraft): FoodPortionError? {
+        val provided = scaled(draft.amount, 1_000)
+        if (provided == null || provided !in 1..1_000_000_000L) return FoodPortionError.PROVIDED_AMOUNT
+        if (draft.consumedAmount.isBlank()) return null
+        val consumed = scaled(draft.consumedAmount, 1_000) ?: return FoodPortionError.CONSUMED_AMOUNT
+        return FoodPortionError.CONSUMED_OUT_OF_RANGE.takeIf { consumed !in 0..provided }
+    }
+
     fun error(draft: CareDraft, now: Long = System.currentTimeMillis()): String? {
         if (draft.petId.isBlank()) return "반려동물을 선택해 주세요."
         if (draft.occurredAt <= 0L || draft.occurredAt > now + 300_000L) {
@@ -55,19 +73,11 @@ object CareValidation {
         if (runCatching { ZoneId.of(draft.timezoneId) }.isFailure) return "시간대 정보를 확인해 주세요."
         if (draft.note.length > 2_000) return "메모는 2,000자 이내로 작성해 주세요."
         if (draft.foodProductName.length > 100) return "제품명은 100자 이내로 작성해 주세요."
+        if (draft.stoolCondition != null &&
+            (draft.type != CareType.ELIMINATION || draft.eliminationKind != EliminationKind.STOOL)
+        ) return "대변 상태는 대변 기록에만 추가할 수 있습니다."
         return when (draft.type) {
-            CareType.FOOD -> {
-                val served = scaled(draft.amount, 1_000)
-                val consumed = draft.consumedAmount.takeIf { it.isNotBlank() }?.let { scaled(it, 1_000) }
-                when {
-                    served == null || served !in 1..1_000_000_000L -> "급여량을 올바르게 입력해 주세요."
-                    draft.consumedAmount.isNotBlank() && consumed == null ->
-                        "실제 섭취량을 올바르게 입력해 주세요."
-                    consumed != null && (consumed < 0L || consumed > served) ->
-                        "섭취량은 0 이상, 급여량 이하여야 합니다."
-                    else -> null
-                }
-            }
+            CareType.FOOD -> foodPortionError(draft)?.message
             CareType.WATER -> {
                 if (!draft.waterMeasured) null
                 else if (scaled(draft.amount, 1) !in 0L..100_000L) "음수량을 0mL 이상으로 입력해 주세요."
@@ -120,6 +130,7 @@ fun CareDraft.toEntity(
         photoFile = if (type == CareType.ELIMINATION) photoFile else null,
         createdAt = previous?.createdAt ?: now,
         updatedAt = now,
+        stoolCondition = stoolCondition?.name,
     )
 }
 
@@ -148,6 +159,7 @@ fun CareEntity.toDraft(): CareDraft {
         activityKind = activityKind?.let { ActivityKind.valueOf(it) } ?: ActivityKind.PLAY,
         weightUnit = weight,
         note = note,
+        stoolCondition = observedStoolCondition(),
     )
 }
 
@@ -159,6 +171,11 @@ fun CareEntity.localDate(): LocalDate {
     return Instant.ofEpochMilli(occurredAt).atZone(zone).toLocalDate()
 }
 
+private fun CareEntity.observedStoolCondition(): StoolCondition? =
+    if (type == CareType.ELIMINATION.name && eliminationKind == EliminationKind.STOOL.name) {
+        StoolCondition.entries.firstOrNull { it.name == stoolCondition }
+    } else null
+
 fun CareEntity.displayValue(): String = when (CareType.valueOf(type)) {
     CareType.FOOD -> {
         val unit = foodUnit?.let { PortionUnit.valueOf(it).label }.orEmpty()
@@ -167,7 +184,11 @@ fun CareEntity.displayValue(): String = when (CareType.valueOf(type)) {
         "${foodKind?.let { FoodKind.valueOf(it).label } ?: "식사"}$product · 제공 ${milliText(foodServedMilli ?: 0)}$unit · 섭취 $consumed"
     }
     CareType.WATER -> waterMl?.let { "${it}mL" } ?: "음수 미측정"
-    CareType.ELIMINATION -> "${eliminationKind?.let { EliminationKind.valueOf(it).label } ?: "배변"} ${eliminationCount ?: 0}회"
+    CareType.ELIMINATION -> {
+        val kind = eliminationKind?.let { EliminationKind.valueOf(it).label } ?: "배변"
+        val count = eliminationCount?.let { "${it}회" } ?: "횟수 미기록"
+        listOfNotNull("$kind $count", observedStoolCondition()?.label).joinToString(" · ")
+    }
     CareType.ACTIVITY -> "${activityKind?.let { ActivityKind.valueOf(it).label } ?: "활동"} ${activityMinutes ?: 0}분"
     CareType.WEIGHT -> {
         val unit = weightInputUnit?.let { WeightUnit.valueOf(it) } ?: WeightUnit.KG
@@ -175,6 +196,11 @@ fun CareEntity.displayValue(): String = when (CareType.valueOf(type)) {
         if (unit == WeightUnit.KG) "${milliText(value)}kg" else "${value}g"
     }
 }
+
+internal fun latestCareByType(records: List<CareEntity>, petId: String): Map<String, CareEntity> =
+    records.filter { it.petId == petId }.groupBy { it.type }.mapValues { (_, entries) ->
+        entries.maxWith(compareBy<CareEntity> { it.occurredAt }.thenBy { it.createdAt }.thenBy { it.id })
+    }
 
 fun summarizeCare(type: CareType, records: List<CareEntity>): String {
     val items = records.filter { it.type == type.name }
@@ -202,10 +228,9 @@ fun summarizeCare(type: CareType, records: List<CareEntity>): String {
                 if (unknown > 0) "미측정 ${unknown}건" else null,
             ).joinToString(" · ")
         }
-        CareType.ELIMINATION -> {
-            val urine = items.filter { it.eliminationKind == "URINE" }.sumOf { it.eliminationCount ?: 0 }
-            val stool = items.filter { it.eliminationKind == "STOOL" }.sumOf { it.eliminationCount ?: 0 }
-            "소변 ${urine}회 · 대변 ${stool}회"
+        CareType.ELIMINATION -> EliminationKind.entries.joinToString(" · ") { kind ->
+            val counts = items.filter { it.eliminationKind == kind.name }.mapNotNull { it.eliminationCount }
+            if (counts.isEmpty()) "${kind.label} 기록 없음" else "${kind.label} ${counts.sumOf { it.toLong() }}회"
         }
         CareType.ACTIVITY -> "${items.sumOf { it.activityMinutes ?: 0 }}분"
         CareType.WEIGHT -> items.maxByOrNull { it.occurredAt }?.displayValue() ?: "기록 없음"

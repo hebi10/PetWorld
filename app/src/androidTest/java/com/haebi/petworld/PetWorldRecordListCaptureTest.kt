@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import android.content.Context
@@ -49,13 +50,21 @@ class PetWorldRecordListCaptureTest {
 
                     tap("기간: 7일")
                     seen("조회 기간")
+                    seen("7일 · 선택됨")
                     capture(folder, "S13-range-picker")
+                    tap("닫기")
+                    seen("기간: 7일")
+                    tap("기간: 7일")
                     tap("오늘")
                     seen("기간: 오늘")
 
                     tap("유형: 전체")
                     seen("기록 유형")
+                    seen("전체 유형 · 선택됨")
                     capture(folder, "S13-type-picker")
+                    tap("닫기")
+                    seen("유형: 전체")
+                    tap("유형: 전체")
                     tap("음수")
                     seen("유형: 음수")
                     seen("기록 1건")
@@ -67,10 +76,42 @@ class PetWorldRecordListCaptureTest {
                     tap("전체 유형")
                     seen("기록 6건")
                     capture(folder, "S11-filter-reset")
+
+                    tap("120mL")
+                    seen("음수 기록")
+                    seen("발생 시각")
+                    seen("시간대")
+                    seen(ZoneId.systemDefault().id)
+                    seen("관찰 메모")
+                    seen("아침에 물을 잘 마셨어요.")
+                    seen("수정 내역 없음")
+                    capture(folder, "S12-record-detail")
+                    tap("수정")
+                    seen("나비 · 음수 수정")
+                    seen("변경 저장")
+                    seen("120")
+                    capture(folder, "S12-record-edit")
+                    tap("닫기")
+                    seen("음수 기록")
+                    tap("기록 삭제")
+                    seen("이 기록을 삭제할까요?")
+                    seen("삭제 대상 · 음수 기록")
+                    seen("기록 값")
+                    seen("120mL")
+                    seen("삭제한 기록은 복구할 수 없으며")
+                    capture(folder, "S33-record-delete-dialog")
+                    tap("취소")
+                    seen("120mL")
+                    tap("목록으로")
+                    seen("기록 6건")
+                    if (mode == ThemeMode.LIGHT) verifyHistoryKeepsItsLoadedPage()
                 }
                 assertTrue(File(folder, "S11-record-list.png").isFile)
                 assertTrue(File(folder, "S13-range-picker.png").isFile)
                 assertTrue(File(folder, "S13-type-picker.png").isFile)
+                assertTrue(File(folder, "S12-record-detail.png").isFile)
+                assertTrue(File(folder, "S12-record-edit.png").isFile)
+                assertTrue(File(folder, "S33-record-delete-dialog.png").isFile)
             }
         } finally {
             runBlocking {
@@ -78,6 +119,38 @@ class PetWorldRecordListCaptureTest {
                 preferences.selectPet(null)
                 preferences.setThemeMode(ThemeMode.SYSTEM)
             }
+        }
+    }
+
+    private fun verifyHistoryKeepsItsLoadedPage() {
+        val now = System.currentTimeMillis()
+        runBlocking {
+            val extra = (1..65).map { index ->
+                CareDraft(
+                    petId = "ui03-cat",
+                    type = CareType.WATER,
+                    occurredAt = now - (20L + index) * 60_000L,
+                    timezoneId = ZoneId.systemDefault().id,
+                    amount = (1_000 + index).toString(),
+                ).toEntity(now = now)
+            }
+            database.careDao().insertAll(extra)
+        }
+        seen("기록 71건")
+        val olderRecord = "1058mL"
+        val row = By.text(olderRecord)
+        for (attempt in 1..40) {
+            if (device.hasObject(row)) break
+            val timeline = checkNotNull(device.findObject(By.scrollable(true)))
+            timeline.scroll(Direction.DOWN, 0.85f)
+            device.waitForIdle()
+            if (!device.hasObject(row)) device.wait(Until.hasObject(row), 200L)
+        }
+        tap(olderRecord)
+        seen("음수 기록")
+        device.pressBack()
+        check(device.wait(Until.hasObject(row), 12_000L)) {
+            "상세 화면에서 돌아왔을 때 이전에 불러온 기록 위치가 유지되지 않았습니다."
         }
     }
 
@@ -98,7 +171,8 @@ class PetWorldRecordListCaptureTest {
                 occurredAt = now - 120_000L, timezoneId = zone,
                 amount = "40", consumedAmount = "30"),
             CareDraft(petId = "ui03-cat", type = CareType.WATER,
-                occurredAt = now - 60_000L, timezoneId = zone, amount = "120"),
+                occurredAt = now - 60_000L, timezoneId = zone, amount = "120",
+                note = "아침에 물을 잘 마셨어요."),
             CareDraft(petId = "ui03-cat", type = CareType.ELIMINATION,
                 occurredAt = now - 180_000L, timezoneId = zone, amount = "1"),
             CareDraft(petId = "ui03-cat", type = CareType.ACTIVITY,

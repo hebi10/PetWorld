@@ -1,9 +1,11 @@
 package com.haebi.petworld.data.room
 
+import com.haebi.petworld.data.AdoptionChecklist
 import com.haebi.petworld.data.NeuterStatus
 import com.haebi.petworld.data.PetProfile
 import com.haebi.petworld.data.PetSex
 import com.haebi.petworld.data.PetSpecies
+import java.time.LocalDate
 
 fun PetEntity.toDomain() = PetProfile(
     id = id,
@@ -19,6 +21,13 @@ fun PetEntity.toDomain() = PetProfile(
     isArchived = isArchived,
     createdAt = createdAt,
     updatedAt = updatedAt,
+    adoptionChecklist = AdoptionChecklist(
+        vaccinationHistoryChecked = vaccinationHistoryChecked,
+        nextVaccinationDate = nextVaccinationDate?.let(LocalDate::parse),
+        firstCheckupBooked = firstCheckupBooked,
+        clinicName = clinicName,
+        clinicPhone = clinicPhone,
+    ),
 )
 
 fun PetProfile.toEntity() = PetEntity(
@@ -35,4 +44,9 @@ fun PetProfile.toEntity() = PetEntity(
     isArchived = isArchived,
     createdAt = createdAt,
     updatedAt = updatedAt,
+    vaccinationHistoryChecked = adoptionChecklist.vaccinationHistoryChecked,
+    nextVaccinationDate = adoptionChecklist.nextVaccinationDate?.toString(),
+    firstCheckupBooked = adoptionChecklist.firstCheckupBooked,
+    clinicName = adoptionChecklist.clinicName,
+    clinicPhone = adoptionChecklist.clinicPhone,
 )

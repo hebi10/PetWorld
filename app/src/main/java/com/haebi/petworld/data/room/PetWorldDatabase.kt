@@ -28,7 +28,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-/** Matches the legacy 1-C `pets` table exactly, including defaults and index order. */
+/** The core profile fields retain the legacy column names and defaults. */
 @Entity(
     tableName = "pets",
     indices = [Index(
@@ -51,6 +51,11 @@ data class PetEntity(
     @ColumnInfo(name = "is_archived", defaultValue = "0") val isArchived: Boolean,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "vaccination_history_checked", defaultValue = "0") val vaccinationHistoryChecked: Boolean = false,
+    @ColumnInfo(name = "next_vaccination_date") val nextVaccinationDate: String? = null,
+    @ColumnInfo(name = "first_checkup_booked", defaultValue = "0") val firstCheckupBooked: Boolean = false,
+    @ColumnInfo(name = "clinic_name", defaultValue = "''") val clinicName: String = "",
+    @ColumnInfo(name = "clinic_phone", defaultValue = "''") val clinicPhone: String = "",
 )
 
 @Entity(
@@ -88,6 +93,7 @@ data class CareEntity(
     val note: String,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "stool_condition") val stoolCondition: String? = null,
 )
 
 @Dao
@@ -311,10 +317,41 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
+// Build 11 and the development builds used different v3 schemas. Both may reach v6.
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // The original outbox DDL uses IF NOT EXISTS for the table and both indices.
+        MIGRATION_2_3.migrate(db)
+        fun columns(table: String) = db.query("PRAGMA table_info($table)").use { rows ->
+            val name = rows.getColumnIndexOrThrow("name")
+            buildSet { while (rows.moveToNext()) add(rows.getString(name)) }
+        }
+        val pets = columns("pets")
+        if ("vaccination_history_checked" !in pets) {
+            db.execSQL("ALTER TABLE pets ADD COLUMN vaccination_history_checked INTEGER NOT NULL DEFAULT 0")
+        }
+        if ("next_vaccination_date" !in pets) {
+            db.execSQL("ALTER TABLE pets ADD COLUMN next_vaccination_date TEXT")
+        }
+        if ("first_checkup_booked" !in pets) {
+            db.execSQL("ALTER TABLE pets ADD COLUMN first_checkup_booked INTEGER NOT NULL DEFAULT 0")
+        }
+        if ("clinic_name" !in pets) {
+            db.execSQL("ALTER TABLE pets ADD COLUMN clinic_name TEXT NOT NULL DEFAULT ''")
+        }
+        if ("clinic_phone" !in pets) {
+            db.execSQL("ALTER TABLE pets ADD COLUMN clinic_phone TEXT NOT NULL DEFAULT ''")
+        }
+        if ("stool_condition" !in columns("care_entries")) {
+            db.execSQL("ALTER TABLE care_entries ADD COLUMN stool_condition TEXT")
+        }
+    }
+}
+
 @Database(
     entities = [PetEntity::class, CareEntity::class, SyncOutboxEntry::class,
         SyncInboundEntry::class, SyncScanState::class, SyncPhotoEntry::class],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class PetWorldDatabase : RoomDatabase() {
@@ -341,7 +378,7 @@ abstract class PetWorldDatabase : RoomDatabase() {
                     PetWorldDatabase::class.java,
                     name,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
             }
         }

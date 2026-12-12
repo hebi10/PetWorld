@@ -55,6 +55,10 @@ class CareStatisticsScreenTest {
         val record = record(CareType.WEIGHT, "4.5", instant)
         assertEquals("11/10", weightAxisDate(record))
         assertEquals("11/9", weightAxisDate(record.copy(timezoneId = "UTC")))
+        val crossesYear = Instant.parse("2025-12-31T23:30:00Z").toEpochMilli()
+        val earlier = record.copy(occurredAt = crossesYear)
+        assertEquals("2026.1.1", weightAxisDate(earlier, includeYear = true))
+        assertEquals("2025.12.31", weightAxisDate(earlier.copy(timezoneId = "UTC"), includeYear = true))
     }
 
     @Test fun changingPeriodFiltersWeightHistoryWithoutChangingOtherSummaries() {

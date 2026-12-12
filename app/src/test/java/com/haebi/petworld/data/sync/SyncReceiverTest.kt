@@ -59,6 +59,23 @@ class SyncReceiverTest {
             FirstImportPayloads.record(row) + ("revision" to revision))
     }
 
+    @Test fun healthFieldsRoundTripAndOriginalPayloadsStayReadable() {
+        val legacy = pet()
+        val source = requireNotNull(validateRemoteDocument(legacy).pet)
+        val updated = source.copy(vaccinationHistoryChecked = true, nextVaccinationDate = "2027-01-20",
+            firstCheckupBooked = true, clinicName = "동물병원", clinicPhone = "02-123-4567")
+        val fields = FirstImportPayloads.pet(updated)
+        assertEquals(updated, validateRemoteDocument(legacy.copy(fields = fields)).pet)
+        assertEquals(source, validateRemoteDocument(legacy).pet)
+        val original = care()
+        val stool = requireNotNull(validateRemoteDocument(original).care).copy(type = "ELIMINATION",
+            waterMl = null, eliminationKind = "STOOL", eliminationCount = 1, stoolCondition = "SOFT")
+        assertEquals(stool, validateRemoteDocument(original.copy(fields = FirstImportPayloads.record(stool))).care)
+        assertEquals(true, runCatching {
+            validateRemoteDocument(original.copy(fields = original.fields + ("stoolCondition" to "SOFT")))
+        }.isFailure)
+    }
+
     private fun page(vararg docs: RemoteSyncDocument, key: String = account.key) =
         RemoteSyncPage(key, docs.firstOrNull()?.takeIf { it.kind == "CARE" }?.petId,
             docs.toList(), docs.lastOrNull()?.entityId, false)

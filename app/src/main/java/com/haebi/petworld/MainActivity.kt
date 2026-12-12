@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -27,11 +28,13 @@ import com.haebi.petworld.data.backup.PetWorldMutationGate
 import kotlinx.coroutines.sync.withLock
 import com.haebi.petworld.data.room.PetWorldDatabase
 import com.haebi.petworld.data.backup.PetWorldRecoveryJournal
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.haebi.petworld.ui.PetWorldApp
+import com.haebi.petworld.ui.screens.PetBackupDialogs
 import com.haebi.petworld.ui.theme.PetWorldTheme
 
 class MainActivity : ComponentActivity() {
@@ -112,10 +115,15 @@ class MainActivity : ComponentActivity() {
             try {
                 withContext(Dispatchers.IO) {
                     val app = applicationContext
-                    PetWorldRecoveryJournal(app).recoverIfPending(
-                        PetWorldDatabase.get(app), ThemePreferences(app)
-                    )
+                    val journal = PetWorldRecoveryJournal(app)
+                    if (journal.hasPending()) {
+                        journal.recoverIfPending(PetWorldDatabase.get(app), ThemePreferences(app))
+                    } else {
+                        journal.cleanAbandonedIfIdle()
+                    }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 setContent {
                     PetWorldTheme {
@@ -150,6 +158,16 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
 
+            // Fixed Activity registry keys deliver picker results across rotation independently of the current screen.
+            val exportLauncher = activityResultRegistry.register(
+                "petworld-backup-export",
+                ActivityResultContracts.CreateDocument("application/octet-stream"),
+            ) { viewModel.backupUi.onExportDestination(it) }
+            val restoreLauncher = activityResultRegistry.register(
+                "petworld-backup-restore",
+                ActivityResultContracts.OpenDocument(),
+            ) { viewModel.backupUi.onRestoreFile(it) }
+
             setContent {
                 val themeMode = viewModel.themeMode.collectAsStateWithLifecycle().value
                 val state = viewModel.petUiState.collectAsStateWithLifecycle().value
@@ -178,6 +196,7 @@ class MainActivity : ComponentActivity() {
                             onThemeModeChange = viewModel::setThemeMode,
                             onSelectPet = viewModel::selectPet,
                             onSavePet = viewModel::savePet,
+                            onSaveAdoptionChecklist = viewModel::saveAdoptionChecklist,
                             onArchivedChange = viewModel::setArchived,
                             onDeletePet = viewModel::deletePet,
                             onRetry = viewModel::refreshPets,
@@ -187,8 +206,12 @@ class MainActivity : ComponentActivity() {
                             onCareReadScopeChange = viewModel::setCareReadScope,
                             observeCareHistory = viewModel::observeCareHistory,
                             restoring = restoring,
-                            onRestoreBackup = viewModel::restoreBackup,
+                            backupUi = viewModel.backupUi,
+                            onPickRestore = {
+                                restoreLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
+                            },
                         )
+                        PetBackupDialogs(state = viewModel.backupUi, launchExport = { exportLauncher.launch(it) })
                     }
                 }
             }

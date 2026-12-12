@@ -19,6 +19,29 @@ enum class BirthMode(val label: String) {
     UNKNOWN("모름"), EXACT("생일"), ESTIMATED("추정 나이")
 }
 
+data class AdoptionChecklist(
+    val vaccinationHistoryChecked: Boolean = false,
+    val nextVaccinationDate: LocalDate? = null,
+    val firstCheckupBooked: Boolean = false,
+    val clinicName: String = "",
+    val clinicPhone: String = "",
+)
+
+internal fun AdoptionChecklist.validationError(): String? {
+    val name = clinicName.trim()
+    val phone = clinicPhone.trim()
+    return when {
+        name.length > 80 -> "병원 이름은 80자 이내로 입력해 주세요."
+        phone.isEmpty() && name.isNotEmpty() -> "병원 전화번호를 입력해 주세요."
+        phone.isNotEmpty() && (
+            phone.length > 40 || !phone.matches(Regex("[+]?[0-9 ()-]+")) ||
+                phone.count { it in '0'..'9' } !in 3..20
+            ) -> "병원 전화번호를 확인해 주세요."
+        nextVaccinationDate?.let { it.year !in 1900..9999 } == true -> "접종 날짜를 확인해 주세요."
+        else -> null
+    }
+}
+
 data class PetProfile(
     val id: String,
     val name: String,
@@ -33,6 +56,7 @@ data class PetProfile(
     val isArchived: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long,
+    val adoptionChecklist: AdoptionChecklist = AdoptionChecklist(),
 )
 
 data class PetDraft(

@@ -101,6 +101,11 @@ internal fun validateRemoteDocument(doc: RemoteSyncDocument): ValidatedRemote {
             estimatedAgeYears = optionalInt("estimatedAgeYears"), sex = string("sex"),
             neuterStatus = string("neuterStatus"), notes = string("notes"),
             photoFile = photo, isArchived = f["isArchived"] as? Boolean ?: error("Invalid archive flag"),
+            vaccinationHistoryChecked = f["vaccinationHistoryChecked"] == true,
+            nextVaccinationDate = optionalString("nextVaccinationDate"),
+            firstCheckupBooked = f["firstCheckupBooked"] == true,
+            clinicName = optionalString("clinicName").orEmpty(),
+            clinicPhone = optionalString("clinicPhone").orEmpty(),
             createdAt = created, updatedAt = updated,
         )
         pet.toDomain()
@@ -120,6 +125,7 @@ internal fun validateRemoteDocument(doc: RemoteSyncDocument): ValidatedRemote {
             foodServedMilli = optionalInteger("foodServedMilli"),
             foodConsumedMilli = optionalInteger("foodConsumedMilli"), foodUnit = optionalString("foodUnit"),
             waterMl = optionalInteger("waterMl"), eliminationKind = optionalString("eliminationKind"),
+            stoolCondition = optionalString("stoolCondition"),
             eliminationCount = optionalInt("eliminationCount"), activityKind = optionalString("activityKind"),
             activityMinutes = optionalInt("activityMinutes"), weightGrams = optionalInteger("weightGrams"),
             weightInputUnit = optionalString("weightInputUnit"), photoFile = photo,

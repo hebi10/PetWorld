@@ -2,6 +2,7 @@ package com.haebi.petworld
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Rect
 import androidx.room.Room
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -24,12 +25,18 @@ import com.haebi.petworld.data.toEntity
 import com.haebi.petworld.ui.theme.ThemeMode
 import com.haebi.petworld.ui.theme.PetSpacing
 import com.haebi.petworld.ui.theme.useExpandedPetLayout
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -76,6 +83,7 @@ class PetWorldScreenCaptureTest {
                 check(!device.hasObject(By.text("이름을 입력해 주세요."))) {
                     "입력 이전에 필수값 오류 문구가 나타났습니다."
                 }
+                mustSee("등록 완료")
                 shot(folder, "S02-profile-create")
                 tap("등록 완료")
                 mustSee("이름을 입력해 주세요.")
@@ -93,7 +101,7 @@ class PetWorldScreenCaptureTest {
                 shot(folder, "S03-home")
                 assertExpandedPaneOrder("오늘의 돌봄", "최근 기록", folder, "UI10D-home-wide")
                 if (context.resources.configuration.fontScale >= 1.3f) {
-                    mustSee("나이 미상")
+                    assertCompactHomeFirstViewport()
                     shot(folder, "UI10C-home-compact")
                 }
                 if (ensureVisible("최근 기록")) {
@@ -102,8 +110,12 @@ class PetWorldScreenCaptureTest {
                 }
                 openPetSwitcher(folder, "S03-home")
                 mustSee("반려동물 선택")
+                mustSee("닫기")
                 shot(folder, "S04-pet-switcher")
-                device.pressBack()
+                tap("닫기")
+                check(device.wait(Until.gone(By.text("반려동물 선택")), 10_000)) {
+                    "반려동물 선택 시트가 닫히지 않았습니다."
+                }
 
                 tap("빠른 기록 추가")
                 mustSee("나비의 기록 추가")
@@ -127,9 +139,9 @@ class PetWorldScreenCaptureTest {
                     mustSee("닫기")
                     shot(folder, name)
                     assertCareFormMaxWidth(folder, name, label)
-                    if (label == "식사") assertFoodPortionLayout(folder)
-                    if (label == "배변") assertEliminationPhotoLayout(folder)
-                    assertCareDateTimeRow(folder, name)
+                    if (label == "식사") assertFoodPortionLayout(folder, it)
+                    if (label == "배변") assertEliminationPhotoLayout(folder, it)
+                    assertCareDateTimeRow(folder, name, it)
                     tap("닫기")
                     mustSee("빠른 기록 추가")
                 }
@@ -156,24 +168,39 @@ class PetWorldScreenCaptureTest {
                 mustSee("기록 6건")
                 val row = device.wait(Until.findObject(By.text("120mL")), 3000)
                 checkNotNull(row) { "음수 기록 카드를 찾지 못했습니다." }.click()
-                ensureVisible("기록 삭제")
-                scrollToTop()
+                mustSee("음수 기록")
+                val layout = context.resources.configuration
+                val detailScrollArea = if (useExpandedPetLayout(layout.screenWidthDp, layout.fontScale)) {
+                    val detail = By.scrollable(true).hasDescendant(By.text("음수 기록"))
+                    checkNotNull(device.wait(Until.findObject(detail), 3_000)) {
+                        "음수 기록 상세 스크롤 영역을 찾지 못했습니다."
+                    }.visibleBounds
+                } else {
+                    null
+                }
+                ensureVisible("기록 삭제", detailScrollArea)
+                scrollToTop(scrollArea = detailScrollArea)
                 mustSee("발생 시각")
+                ensureVisible("시간대", detailScrollArea)
+                scrollToTop(scrollArea = detailScrollArea)
                 shot(folder, "S12-record-detail")
                 assertExpandedPaneOrder("나비의 생활 기록", "음수 기록", folder, "UI10D-record-detail-wide")
-                ensureVisible("작성 시각")
-                ensureVisible("수정 시각 · 수정 내역 없음")
+                ensureVisible("작성 시각", detailScrollArea)
+                ensureVisible("수정 내역 없음", detailScrollArea)
                 shot(folder, "UI10E-record-detail-metadata")
-                scrollToTop()
-                tap("수정")
+                scrollToTop(scrollArea = detailScrollArea)
+                tap("수정", detailScrollArea)
                 shot(folder, "S12-record-edit")
                 assertCareFormMaxWidth(folder, "S12-record-edit", "음수", edit = true)
                 tap("닫기")
-                tap("기록 삭제")
+                tap("기록 삭제", detailScrollArea)
                 mustSee("이 기록을 삭제할까요?")
+                mustSee("삭제 대상 · 음수 기록")
+                mustSee("기록 값")
+                mustSee("120mL")
                 shot(folder, "S33-record-delete-dialog")
                 tap("취소")
-                tap("목록으로")
+                tap("목록으로", detailScrollArea)
 
                 tap("건강")
                 mustSee("나비의 체중·건강")
@@ -213,8 +240,9 @@ class PetWorldScreenCaptureTest {
                 ensureVisible("화면 설정")
 
                 tap("홈")
-                tap("수정")
+                tap("수정", description = "나비 프로필 수정")
                 mustSee("프로필 수정")
+                mustSee("변경 사항 저장")
                 shot(folder, "S02-profile-edit")
                 tap("닫기")
                 openPetSwitcher(folder, "S02-profile-edit")
@@ -231,13 +259,100 @@ class PetWorldScreenCaptureTest {
                 tap("취소")
             }
         }
-        runBlocking {
-            database.petDao().deleteAll()
-            preferences.selectPet(null)
-            preferences.setThemeMode(ThemeMode.SYSTEM)
+        try {
+            verifyCareHomeChecklist()
+        } finally {
+            runBlocking {
+                database.petDao().deleteAll()
+                preferences.selectPet(null)
+                preferences.setThemeMode(ThemeMode.SYSTEM)
+            }
         }
         assertTrue(File(root, "light/S03-home.png").isFile)
         assertTrue(File(root, "dark/S30-settings.png").isFile)
+    }
+
+    private fun assertCompactHomeFirstViewport() {
+        mustSee("오늘의 돌봄")
+        val quickAdd = checkNotNull(
+            device.wait(Until.findObject(By.text("빠른 기록 추가").enabled(true)), 12_000L)
+        ) { "첫 화면에 빠른 기록 추가 버튼이 없습니다." }
+        check(!quickAdd.visibleBounds.isEmpty) { "첫 화면에서 빠른 기록 추가 버튼이 잘렸습니다." }
+        check(device.wait(Until.hasObject(By.desc("나비 프로필 수정").enabled(true)), 12_000L)) {
+            "첫 화면에서 나비의 프로필 수정 동작을 찾지 못했습니다."
+        }
+    }
+
+    private fun verifyCareHomeChecklist() {
+        val vaccinationDate = LocalDate.of(2027, 4, 17)
+        runBlocking {
+            val water = database.careDao().historyFirst("cat", CareType.WATER.name, limit = 1).single()
+            val observedAt = LocalDate.of(2024, 3, 10).atTime(12, 5)
+                .atZone(ZoneId.of(water.timezoneId)).toInstant().toEpochMilli()
+            assertEquals(1, database.careDao().update(water.copy(occurredAt = observedAt)))
+
+            val pet = requireNotNull(database.petDao().find("cat"))
+            assertEquals(1, database.petDao().update(pet.copy(
+                nextVaccinationDate = vaccinationDate.toString(),
+                clinicName = "나비 동물병원",
+                clinicPhone = "02-123-4567",
+            )))
+        }
+        val diagnostics = File(root, "diagnostics").apply { mkdirs() }
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            mustSee("나비의 하루")
+            ensureVisible("마지막 2024/3/10 12:05")
+            tap("마지막 2024/3/10 12:05", description = "마지막 음수 2024-03-10 12:05")
+            mustSee("음수 기록")
+            mustSee("120mL")
+            ensureVisible("2024-03-10 12:05")
+            tap("홈으로")
+            mustSee("나비의 하루")
+
+            tap("건강")
+            ensureVisible("접종·병원")
+            val expectedVaccinationDate = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+                .withLocale(Locale.KOREAN).format(vaccinationDate)
+            ensureVisible("다음 접종일 $expectedVaccinationDate")
+            ensureVisible("나비 동물병원 · 02-123-4567")
+            ensureVisible("병원 전화 앱 열기")
+            tap("홈")
+            mustSee("나비의 하루")
+            assertVaccinationHistoryChecked(false)
+            tap("접종 이력 확인")
+            runBlocking {
+                withTimeout(8_000L) {
+                    while (database.petDao().find("cat")?.vaccinationHistoryChecked != true) {
+                        delay(50L)
+                    }
+                }
+                assertEquals(false, database.petDao().find("dog")?.vaccinationHistoryChecked)
+            }
+
+            scrollToTop()
+            openPetSwitcher(diagnostics, "care-home-switch-to-dog")
+            tap("초코")
+            mustSee("초코의 하루")
+            ensureVisible("아직 입력한 기록이 없습니다")
+            assertVaccinationHistoryChecked(false)
+
+            scrollToTop()
+            openPetSwitcher(diagnostics, "care-home-switch-to-cat")
+            tap("나비")
+            mustSee("나비의 하루")
+            assertVaccinationHistoryChecked(true)
+        }
+    }
+
+    private fun assertVaccinationHistoryChecked(expected: Boolean) {
+        val label = "접종 이력 확인"
+        ensureVisible(label)
+        val labeledCheckbox = By.text(label).checkable(true).checked(expected)
+        val checkboxWithLabel = By.checkable(true).checked(expected).hasDescendant(By.text(label))
+        val checkedStateVisible = device.wait(Until.hasObject(labeledCheckbox), 2_000L) ||
+            device.wait(Until.hasObject(checkboxWithLabel), 6_000L)
+        check(checkedStateVisible) { "접종 이력 항목의 선택 상태가 예상과 다릅니다: $expected" }
     }
 
     private fun seed() = runBlocking {
@@ -354,24 +469,15 @@ class PetWorldScreenCaptureTest {
         mustSee("나비의 생활 기록")
     }
 
-    private fun ensureVisible(text: String): Boolean {
+    private fun ensureVisible(text: String, scrollArea: Rect? = null): Boolean {
         dismissSystemAnr()
         if (device.wait(Until.findObject(By.textContains(text)), 700) != null) {
             return false
         }
-        val middle = device.displayWidth / 2
-        val high = device.displayHeight * 3 / 4
-        val low = device.displayHeight / 4
         for (scrollDown in listOf(true, false)) {
             repeat(14) {
                 dismissSystemAnr()
-                device.swipe(
-                    middle,
-                    if (scrollDown) high else low,
-                    middle,
-                    if (scrollDown) low else high,
-                    22,
-                )
+                swipeContent(scrollDown, scrollArea, steps = 22)
                 device.waitForIdle()
                 if (device.wait(Until.findObject(By.textContains(text)), 700) != null) {
                     return true
@@ -385,14 +491,23 @@ class PetWorldScreenCaptureTest {
         throw IllegalStateException("스크롤 후에도 화면 텍스트가 없습니다: $text (diagnostics/$id)")
     }
 
-    private fun scrollToTop() {
-        val middle = device.displayWidth / 2
-        val high = device.displayHeight * 3 / 4
-        val low = device.displayHeight / 4
+    private fun scrollToTop(scenario: ActivityScenario<MainActivity>? = null, scrollArea: Rect? = null) {
         repeat(8) {
-            device.swipe(middle, low, middle, high, 16)
+            scenario?.let(::hideImeForCapture)
+            swipeContent(false, scrollArea, steps = 16, x = scenario?.let { careScrollX() })
             device.waitForIdle()
         }
+        scenario?.let(::hideImeForCapture)
+    }
+
+    private fun swipeContent(scrollDown: Boolean, area: Rect?, steps: Int, x: Int? = null) {
+        val middle = x ?: area?.centerX() ?: device.displayWidth / 2
+        val top = area?.top ?: 0
+        val height = area?.height() ?: device.displayHeight
+        val upper = top + height / 4
+        val lower = top + height * 3 / 4
+        device.swipe(middle, if (scrollDown) lower else upper, middle,
+            if (scrollDown) upper else lower, steps)
     }
 
     private fun assertCareFormMaxWidth(
@@ -455,7 +570,8 @@ class PetWorldScreenCaptureTest {
         shot(folder, "UI09-$screenId-form-width")
     }
 
-    private fun assertEliminationPhotoLayout(folder: File) {
+    private fun assertEliminationPhotoLayout(folder: File, scenario: ActivityScenario<MainActivity>) {
+        hideImeForCapture(scenario)
         ensureVisible("사진 선택")
         val preview = device.wait(Until.findObject(By.desc("관찰 사진 없음")), 2_000)
         val state = device.wait(Until.findObject(By.text("사진 없음")), 2_000)
@@ -476,19 +592,20 @@ class PetWorldScreenCaptureTest {
             "배변 사진 썸네일과 선택 버튼이 가로로 정렬되지 않았습니다."
         }
         shot(folder, "UI06D-elimination-photo")
-        scrollToTop()
+        scrollToTop(scenario)
     }
 
-    private fun assertFoodPortionLayout(folder: File) {
+    private fun assertFoodPortionLayout(folder: File, scenario: ActivityScenario<MainActivity>) {
         val servedSelector = By.textContains("제공량 (")
         val consumedSelector = By.textContains("섭취량 (")
-        val centerX = device.displayWidth / 2
+        val centerX = careScrollX()
         val high = device.displayHeight * 3 / 4
         val low = device.displayHeight / 4
         var bounds: Pair<android.graphics.Rect, android.graphics.Rect>? = null
 
         for (attempt in 0 until 12) {
             dismissSystemAnr()
+            hideImeForCapture(scenario)
             bounds = try {
                 val served = device.findObject(servedSelector)?.visibleBounds
                 val consumed = device.findObject(consumedSelector)?.visibleBounds
@@ -521,13 +638,36 @@ class PetWorldScreenCaptureTest {
             "식사 수치 필드의 반응형 배치가 올바르지 않습니다. stacked=$stackExpected"
         }
         shot(folder, "UI06C-food-portions")
-        scrollToTop()
+        scrollToTop(scenario)
     }
 
-    private fun assertCareDateTimeRow(folder: File, screenId: String) {
+    private fun careScrollX(): Int {
+        val density = context.resources.displayMetrics.density
+        val formWidth = minOf(device.displayWidth, (PetSpacing.careFormMaxWidth.value * density).toInt())
+        return (device.displayWidth - formWidth) / 2 + (8 * density).toInt()
+    }
+
+    private fun hideImeForCapture(scenario: ActivityScenario<MainActivity>) {
+        repeat(30) {
+            var visible = false
+            scenario.onActivity { activity ->
+                val root = activity.window.decorView
+                visible = ViewCompat.getRootWindowInsets(root)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                if (visible) {
+                    activity.currentFocus?.clearFocus()
+                    WindowCompat.getInsetsController(activity.window, root).hide(WindowInsetsCompat.Type.ime())
+                }
+            }
+            if (!visible) return
+            Thread.sleep(100)
+        }
+        error("화면 비교 전 키보드를 닫지 못했습니다.")
+    }
+
+    private fun assertCareDateTimeRow(folder: File, screenId: String, scenario: ActivityScenario<MainActivity>) {
         val dateSelector = By.descContains("관찰 날짜")
         val timeSelector = By.descContains("관찰 시간")
-        val middle = device.displayWidth / 2
+        val middle = careScrollX()
         val high = device.displayHeight * 3 / 4
         val low = device.displayHeight / 4
         val safeBottom = (device.displayHeight * 0.86f).toInt()
@@ -536,6 +676,7 @@ class PetWorldScreenCaptureTest {
 
         for (attempt in 0 until 12) {
             dismissSystemAnr()
+            hideImeForCapture(scenario)
             val bounds = try {
                 val date = device.findObject(dateSelector)?.visibleBounds
                 val time = device.findObject(timeSelector)?.visibleBounds
@@ -566,7 +707,7 @@ class PetWorldScreenCaptureTest {
             "$screenId: 날짜·시간 버튼이 가로로 정렬되고 화면 안에 완전히 표시되어야 합니다."
         }
         shot(folder, "UI06B-$screenId-observation")
-        scrollToTop()
+        scrollToTop(scenario)
     }
 
     private fun openPetSwitcher(folder: File, stage: String) {
@@ -617,12 +758,13 @@ class PetWorldScreenCaptureTest {
         throw IllegalStateException("화면 텍스트가 없습니다: $text (diagnostics/$id)")
     }
 
-    private fun tap(text: String) {
+    private fun tap(text: String, scrollArea: Rect? = null, description: String? = null) {
+        val selector = description?.let { By.desc(it) } ?: By.text(text)
         var lastError: StaleObjectException? = null
         for (attempt in 0 until 12) {
             dismissSystemAnr()
             device.waitForIdle()
-            val found = device.wait(Until.findObject(By.text(text)), 1_500)
+            val found = device.wait(Until.findObject(selector), 1_500)
             if (found != null) {
                 try {
                     found.click()
@@ -633,14 +775,7 @@ class PetWorldScreenCaptureTest {
                     Thread.sleep(200)
                 }
             }
-            val middle = device.displayWidth / 2
-            val high = device.displayHeight * 3 / 4
-            val low = device.displayHeight / 4
-            if (attempt < 6) {
-                device.swipe(middle, high, middle, low, 16)
-            } else {
-                device.swipe(middle, low, middle, high, 16)
-            }
+            swipeContent(attempt < 6, scrollArea, steps = 16)
         }
         throw IllegalStateException("버튼/항목을 찾지 못했습니다: $text", lastError)
     }

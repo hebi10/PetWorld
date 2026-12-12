@@ -3,6 +3,9 @@ package com.haebi.petworld.data.migration
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.room.PetEntity
 import java.security.MessageDigest
+import com.haebi.petworld.data.StoolCondition
+import com.haebi.petworld.data.room.toDomain
+import com.haebi.petworld.data.validationError
 
 /** Schema v1 must match firebase/firestore.rules exactly; never truncate user data. */
 object FirstImportPayloads {
@@ -16,7 +19,8 @@ object FirstImportPayloads {
         require(value.sex.length <= 40 && value.neuterStatus.length <= 40)
         require(value.createdAt > 0 && value.updatedAt >= value.createdAt)
         require(value.photoFile == null || value.photoFile.length <= 100)
-        return sortedMapOf(
+        require(value.toDomain().adoptionChecklist.validationError() == null)
+        return sortedMapOf<String, Any?>(
             "id" to value.id,
             "schemaVersion" to 1,
             "revision" to 0,
@@ -32,7 +36,14 @@ object FirstImportPayloads {
             "neuterStatus" to value.neuterStatus,
             "notes" to value.notes,
             "photoFile" to value.photoFile,
-        )
+        ).apply {
+            // Keep legacy fingerprints stable. Non-default fields are included in the snapshot fingerprint.
+            if (value.vaccinationHistoryChecked) put("vaccinationHistoryChecked", true)
+            value.nextVaccinationDate?.let { put("nextVaccinationDate", it) }
+            if (value.firstCheckupBooked) put("firstCheckupBooked", true)
+            if (value.clinicName.isNotEmpty()) put("clinicName", value.clinicName)
+            if (value.clinicPhone.isNotEmpty()) put("clinicPhone", value.clinicPhone)
+        }
     }
 
     fun record(value: CareEntity): Map<String, Any?> {
@@ -55,7 +66,7 @@ object FirstImportPayloads {
         require(value.eliminationCount == null || value.eliminationCount in 0..100)
         require(value.activityMinutes == null || value.activityMinutes in 0..1440)
         require(value.weightGrams == null || value.weightGrams in 0L..9_999_999_999_999L)
-        return sortedMapOf(
+        return sortedMapOf<String, Any?>(
             "id" to value.id,
             "petId" to value.petId,
             "schemaVersion" to 1,
@@ -79,7 +90,13 @@ object FirstImportPayloads {
             "weightGrams" to value.weightGrams,
             "weightInputUnit" to value.weightInputUnit,
             "photoFile" to value.photoFile,
-        )
+        ).apply {
+            value.stoolCondition?.let {
+                require(value.type == "ELIMINATION" && value.eliminationKind == "STOOL")
+                require(StoolCondition.entries.any { option -> option.name == it })
+                put("stoolCondition", it)
+            }
+        }
     }
 
     /** Firestore represents integer fields as Long even when the client supplied Int. */

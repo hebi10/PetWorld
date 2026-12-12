@@ -143,6 +143,22 @@ test('Firestore: pets remain account-isolated and typed', async () => {
   await assertFails(deleteDoc(pet));
 });
 
+test('Firestore: accept health details only for their owner and supported record types', async () => {
+  const db = env.authenticatedContext('alice').firestore();
+  const ref = doc(db, 'users/alice/pets/pet-1');
+  const pet = { ...petDoc(), vaccinationHistoryChecked: true, nextVaccinationDate: '2027-01-20',
+    firstCheckupBooked: true, clinicName: '동물병원', clinicPhone: '02-123-4567' };
+  await assertFails(setDoc(ref, { ...pet, nextVaccinationDate: '2027-13-42' }));
+  await assertFails(setDoc(ref, { ...pet, firstCheckupBooked: 'true' }));
+  await assertSucceeds(setDoc(ref, pet));
+  await assertFails(getDoc(doc(env.authenticatedContext('bob').firestore(), ref.path)));
+  const record = doc(db, 'users/alice/pets/pet-1/records/record-1');
+  await assertFails(setDoc(record, { ...careDoc(), stoolCondition: 'SOFT' }));
+  const sample = { ...careDoc(), type: 'ELIMINATION', eliminationKind: 'STOOL', eliminationCount: 1 };
+  await assertFails(setDoc(record, { ...sample, stoolCondition: 'unknown' }));
+  await assertSucceeds(setDoc(record, { ...sample, stoolCondition: 'SOFT' }));
+});
+
 test('Firestore: records require an existing pet and retain measurement null vs zero', async () => {
   const alice = env.authenticatedContext('alice').firestore();
   const record = doc(alice, 'users/alice/pets/pet-1/records/record-1');

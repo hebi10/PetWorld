@@ -32,14 +32,14 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,14 +48,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -67,10 +69,10 @@ import com.haebi.petworld.PetUiState
 import com.haebi.petworld.CareFeedState
 import com.haebi.petworld.CareReadScope
 import com.haebi.petworld.R
+import com.haebi.petworld.data.AdoptionChecklist
 import com.haebi.petworld.data.CareDraft
 import com.haebi.petworld.data.CareHistoryPage
 import com.haebi.petworld.data.CareHistoryRequest
-import kotlinx.coroutines.flow.Flow
 import com.haebi.petworld.data.CareType
 import com.haebi.petworld.data.PetDraft
 import com.haebi.petworld.data.room.CareEntity
@@ -78,7 +80,6 @@ import com.haebi.petworld.data.PetLoadStatus
 import com.haebi.petworld.data.PetPhotoStore
 import com.haebi.petworld.data.PetProfile
 import com.haebi.petworld.ui.components.PetAvatar
-import com.haebi.petworld.ui.components.PetMenuRow
 import com.haebi.petworld.ui.components.PetEmptyState
 import com.haebi.petworld.ui.components.PetPrimaryButton
 import com.haebi.petworld.ui.components.PetSurfaceCard
@@ -89,6 +90,7 @@ import com.haebi.petworld.ui.screens.CareRecordList
 import com.haebi.petworld.ui.screens.CareRecordDetail
 import com.haebi.petworld.ui.screens.CareRecordEditor
 import com.haebi.petworld.ui.screens.CareStatisticsScreen
+import com.haebi.petworld.ui.screens.accepts
 import com.haebi.petworld.ui.screens.PetHomeScreen
 import com.haebi.petworld.ui.screens.PetHealthScreen
 import com.haebi.petworld.ui.screens.PetManagerScreen
@@ -96,34 +98,36 @@ import com.haebi.petworld.ui.screens.PetProfileEditor
 import com.haebi.petworld.ui.screens.PetSwitcherSheet
 import com.haebi.petworld.ui.screens.PetWelcomeScreen
 import com.haebi.petworld.ui.screens.PetBackupSection
+import com.haebi.petworld.ui.screens.PetBackupUiState
 import com.haebi.petworld.ui.theme.PetSpacing
 import com.haebi.petworld.ui.theme.useCompactPetLayout
 import com.haebi.petworld.ui.theme.useExpandedPetLayout
 import com.haebi.petworld.ui.theme.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 
 private enum class PrimaryTab(
     val label: String,
     val imageVector: ImageVector,
-    val selectedVector: ImageVector,
 ) {
-    HOME("홈", PetIcons.Home, PetIcons.HomeSelected),
-    RECORDS("기록", PetIcons.Records, PetIcons.RecordsSelected),
-    HEALTH("건강", PetIcons.Health, PetIcons.HealthSelected),
-    INSIGHTS("통계", PetIcons.Statistics, PetIcons.StatisticsSelected),
-    MORE("더보기", PetIcons.More, PetIcons.More),
+    HOME("홈", PetIcons.Home),
+    RECORDS("기록", PetIcons.Records),
+    HEALTH("건강", PetIcons.Health),
+    INSIGHTS("통계", PetIcons.Statistics),
+    MORE("더보기", PetIcons.More),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PetWorldApp(
     themeMode: ThemeMode,
-    guestScope: Boolean = true,
     petState: PetUiState,
     careFeed: CareFeedState,
     photoStore: PetPhotoStore,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSelectPet: (String) -> Unit,
     onSavePet: suspend (PetDraft) -> Result<PetProfile>,
+    onSaveAdoptionChecklist: suspend (String, AdoptionChecklist) -> Result<Unit>,
     onArchivedChange: suspend (String, Boolean) -> Result<Unit>,
     onDeletePet: suspend (String) -> Result<Unit>,
     onRetry: () -> Unit,
@@ -133,7 +137,9 @@ fun PetWorldApp(
     onCareReadScopeChange: (CareReadScope) -> Unit,
     observeCareHistory: (CareHistoryRequest) -> Flow<CareHistoryPage>,
     restoring: Boolean,
-    onRestoreBackup: suspend (Uri, CharArray) -> Result<Unit>,
+    backupUi: PetBackupUiState,
+    onPickRestore: () -> Unit,
+    guestScope: Boolean = true,
 ) {
     val context = LocalContext.current
     val onOpenAccount: (() -> Unit)? = if (context.packageName == "com.haebi.petworld.dev") {
@@ -171,6 +177,30 @@ fun PetWorldApp(
     var statisticsRange by rememberSaveable { mutableStateOf(CareRange.THIRTY) }
     val ready = petState.loadStatus == PetLoadStatus.Ready
     val current = petState.activePet
+    val today = observedLocalDate()
+    val tabContentScroll = key(tab, current?.id) { rememberScrollState() }
+    val timelineState = key(current?.id, selectedTypeFilter, selectedRange, today) {
+        rememberSaveableStateHolder()
+    }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val recordList: @Composable (PetProfile, Modifier) -> Unit = { pet, modifier ->
+        timelineState.SaveableStateProvider("history") {
+            CareRecordList(
+                petName = pet.name,
+                petId = pet.id,
+                observeHistory = observeCareHistory,
+                selectedType = selectedTypeFilter,
+                selectedRange = selectedRange,
+                today = today,
+                onTypeChange = { selectedTypeFilter = it },
+                onRangeChange = { selectedRange = it },
+                onAdd = { choosingCareType = true },
+                onView = { careDetailId = it },
+                modifier = modifier,
+            )
+        }
+    }
     val readScope = if (tab == PrimaryTab.RECORDS) {
         CareReadScope.Timeline(careEditId ?: careDetailId)
     } else CareReadScope.All
@@ -181,6 +211,16 @@ fun PetWorldApp(
     val recordCounts = petFeed?.recordCounts.orEmpty()
     val timelineVisible = tab == PrimaryTab.RECORDS && careEditorType == null &&
         (careDetailId == null || expandedUi)
+    val needsCareFeed = !timelineVisible && when {
+        careEditId != null || careDetailId != null -> true
+        careEditorType != null -> false
+        else -> tab != PrimaryTab.MORE && tab != PrimaryTab.RECORDS
+    }
+    val detailBackLabel = when (tab) {
+        PrimaryTab.HOME -> "홈으로"
+        PrimaryTab.HEALTH -> "건강으로"
+        else -> "목록으로"
+    }
     fun startCare(type: CareType, existingId: String? = null) {
         careEditorType = type
         careEditId = existingId
@@ -211,88 +251,65 @@ fun PetWorldApp(
 
     val showTabs = ready && current != null && !showEditor && !showManager &&
         careEditorType == null && (careDetailId == null || (expandedUi && tab == PrimaryTab.RECORDS))
+    val hasPageHeader = ready && (showEditor || showManager || careEditorType != null ||
+        (careDetailId != null && !(expandedUi && tab == PrimaryTab.RECORDS)))
+    val showWelcomeHeader = ready && current == null && !hasPageHeader
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Column(modifier = Modifier.statusBarsPadding()) {
-                if (!showTabs || tab == PrimaryTab.HOME || expandedUi) {
+                if (!hasPageHeader) {
                     Row(
                         modifier = Modifier.fillMaxWidth()
-                            .padding(horizontal = PetSpacing.large,
-                                vertical = if (showTabs && tab == PrimaryTab.HOME) PetSpacing.xSmall else PetSpacing.small),
+                            .padding(
+                                horizontal = if (showWelcomeHeader) PetSpacing.xLarge else PetSpacing.large,
+                                vertical = PetSpacing.small,
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+                        horizontalArrangement = if (showWelcomeHeader) Arrangement.SpaceBetween
+                            else Arrangement.spacedBy(PetSpacing.small),
                     ) {
+                        if (showWelcomeHeader) {
+                            Text("PetWorld", style = MaterialTheme.typography.headlineSmall)
+                        }
                         Image(
                             painter = painterResource(id = R.drawable.petworld_brand_mark),
                             contentDescription = null,
                             colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface),
-                            modifier = Modifier.size(width = 32.dp, height = 32.dp),
+                            modifier = Modifier.size(width = 48.dp, height = 40.dp),
                         )
-                        Text("PetWorld", style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        if (showTabs && tab == PrimaryTab.HOME) {
-                            IconButton(onClick = { tab = PrimaryTab.MORE }) {
-                                Icon(PetIcons.Settings, contentDescription = "설정")
-                            }
+                        if (!showWelcomeHeader) {
+                            Text("PetWorld", style = MaterialTheme.typography.titleLarge)
                         }
                     }
                 }
-                if (showTabs && current != null && tab != PrimaryTab.HOME && tab != PrimaryTab.MORE) {
-                    if (!expandedUi) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(
-                                start = PetSpacing.large, end = PetSpacing.large, top = PetSpacing.medium,
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-                        ) {
-                            Text(
-                                when (tab) {
-                                    PrimaryTab.RECORDS -> "${current.name}의 생활 기록"
-                                    PrimaryTab.HEALTH -> "${current.name}의 체중·건강"
-                                    else -> "${current.name}의 기록 통계"
-                                },
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.headlineLarge,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            if (tab == PrimaryTab.RECORDS && fontScale < 1.3f) {
-                                PetPrimaryButton("기록 추가", onClick = { choosingCareType = true })
-                            }
-                        }
-                    }
-                    Surface(
-                        modifier = Modifier.padding(horizontal = PetSpacing.large, vertical = PetSpacing.small)
+                if (showTabs && current != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
                             .heightIn(min = PetSpacing.minTouchTarget)
                             .clickable(role = Role.Button) { showSwitcher = true }
                             .semantics(mergeDescendants = true) {
                                 contentDescription = "반려동물 전환: ${current.name}"
-                            },
-                        shape = RectangleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            }
+                            .padding(horizontal = PetSpacing.large, vertical = PetSpacing.xSmall),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(PetSpacing.medium),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = PetSpacing.medium, vertical = PetSpacing.small),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-                        ) {
-                            Text(current.name, style = MaterialTheme.typography.titleMedium)
-                            Icon(PetIcons.Expand, contentDescription = null)
-                        }
+                        PetAvatar(photoStore, current.name, current.photoFile, size = 36.dp)
+                        Text(current.name, style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f))
+                        Icon(PetIcons.More, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (!expandedUi && tab == PrimaryTab.RECORDS && fontScale >= 1.3f) {
-                        PetPrimaryButton("기록 추가", onClick = { choosingCareType = true },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = PetSpacing.large))
-                    }
+                }
+                if (!hasPageHeader && !showWelcomeHeader) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         },
         bottomBar = {
             if (showTabs) {
-                Column {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                     PrimaryTab.entries.forEach { item ->
                         NavigationBarItem(
@@ -301,11 +318,8 @@ fun PetWorldApp(
                                 tab = item
                                 if (item != PrimaryTab.RECORDS) careDetailId = null
                             },
-                            icon = { Icon(if (tab == item) item.selectedVector else item.imageVector,
-                                contentDescription = null, modifier = Modifier.size(24.dp)) },
-                            label = { Text(item.label,
-                                style = if (fontScale >= 1.3f) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-                                fontWeight = if (tab == item) FontWeight.Bold else FontWeight.Normal) },
+                            icon = { Icon(item.imageVector, contentDescription = null) },
+                            label = { Text(item.label) },
                             alwaysShowLabel = true,
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -317,7 +331,6 @@ fun PetWorldApp(
                         )
                     }
                 }
-                }
             }
         },
     ) { padding ->
@@ -328,7 +341,7 @@ fun PetWorldApp(
             val maxContentWidth = if (showTabs && expandedUi && tab in listOf(
                 PrimaryTab.HOME, PrimaryTab.RECORDS, PrimaryTab.INSIGHTS
             )) PetSpacing.expandedContentMaxWidth else PetSpacing.contentMaxWidth
-            Box(modifier = Modifier.fillMaxSize().widthIn(max = maxContentWidth)) {
+            Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxSize()) {
                 when {
                     petState.loadStatus == PetLoadStatus.Loading -> {
                         Column(
@@ -374,23 +387,30 @@ fun PetWorldApp(
                         onBack = { showManager = false },
                     )
                     current == null -> PetWelcomeScreen(
-                        archivedCount = petState.profiles.count { it.isArchived },
                         allowGuestBackup = guestScope,
-                        onStart = { openEditor(null, returnToManager = false) },
                         onOpenAccount = onOpenAccount,
+                        archivedCount = petState.profiles.count { it.isArchived },
+                        onStart = { openEditor(null, returnToManager = false) },
                         onManageArchived = { showManager = true },
-                        restoring = restoring,
-                        onRestore = onRestoreBackup,
+                        backupUi = backupUi,
+                        onPickRestore = onPickRestore,
                     )
-                    careFeed is CareFeedState.Failed -> Column(
+                    needsCareFeed && careFeed is CareFeedState.Failed -> Column(
                         modifier = Modifier.padding(PetSpacing.large),
                         verticalArrangement = Arrangement.spacedBy(PetSpacing.large),
                     ) {
                         Text("기록을 불러오지 못했습니다.", style = MaterialTheme.typography.titleLarge)
                         Text(careFeed.message, style = MaterialTheme.typography.bodyMedium)
                         PetPrimaryButton(label = "다시 시도", onClick = onRetryCare)
+                        if (careDetailId != null || careEditId != null) {
+                            PetSecondaryButton(label = detailBackLabel, onClick = {
+                                careDetailId = null
+                                careEditId = null
+                                careEditorType = null
+                            })
+                        }
                     }
-                    scopedFeed == null && !timelineVisible -> Column(
+                    needsCareFeed && scopedFeed == null -> Column(
                         modifier = Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -416,11 +436,20 @@ fun PetWorldApp(
                             existing = existingCare,
                             photoStore = photoStore,
                             onSave = onSaveCare,
-                            onSaved = {
-                                careDetailId = careEditId
+                            onSaved = { saved ->
+                                val isNewRecord = careEditId == null
+                                careDetailId = saved.id
                                 careEditId = null
                                 careEditorType = null
-                                tab = PrimaryTab.RECORDS
+                                if (isNewRecord) {
+                                    val type = CareType.valueOf(saved.type)
+                                    if (selectedTypeFilter != null) selectedTypeFilter = type
+                                    if (!selectedRange.accepts(saved, today)) {
+                                        selectedRange = CareRange.entries.first { it.accepts(saved, today) }
+                                    }
+                                    tab = PrimaryTab.RECORDS
+                                }
+                                scope.launch { snackbar.showSnackbar("기록을 저장했습니다.") }
                             },
                             onBack = {
                                 careDetailId = careEditId
@@ -438,7 +467,7 @@ fun PetWorldApp(
                         ) {
                             if (record == null) {
                                 Text("기록을 찾을 수 없습니다.", style = MaterialTheme.typography.bodyLarge)
-                                PetSecondaryButton(label = "목록으로", onClick = { careDetailId = null })
+                                PetSecondaryButton(label = detailBackLabel, onClick = { careDetailId = null })
                             } else CareRecordDetail(
                                 record = record,
                                 photoStore = photoStore,
@@ -446,6 +475,7 @@ fun PetWorldApp(
                                 onEdit = { startCare(CareType.valueOf(record.type), record.id) },
                                 onDelete = onDeleteCare,
                                 onDeleted = { careDetailId = null },
+                                backLabel = detailBackLabel,
                             )
                         }
                     }
@@ -454,27 +484,19 @@ fun PetWorldApp(
                             modifier = Modifier.fillMaxSize().padding(PetSpacing.large),
                             horizontalArrangement = Arrangement.spacedBy(PetSpacing.large),
                         ) {
-                            key(current.id) {
-                                CareRecordList(
-                                    petName = current.name,
-                                    petId = current.id,
-                                    observeHistory = observeCareHistory,
-                                    selectedType = selectedTypeFilter,
-                                    selectedRange = selectedRange,
-                                    onTypeChange = { selectedTypeFilter = it },
-                                    onRangeChange = { selectedRange = it },
-                                    onAdd = { choosingCareType = true },
-                                    onView = { careDetailId = it },
-                                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                                )
-                            }
+                            recordList(current, Modifier.weight(1f).fillMaxHeight())
                             Column(
                                 modifier = Modifier.weight(1f).fillMaxHeight()
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
                             ) {
                                 val record = records.firstOrNull { it.id == careDetailId }
-                                if (careDetailId != null && scopedFeed == null) {
+                                if (careDetailId != null && careFeed is CareFeedState.Failed) {
+                                    Text("기록을 불러오지 못했습니다.")
+                                    Text(careFeed.message)
+                                    PetPrimaryButton(label = "다시 시도", onClick = onRetryCare)
+                                    PetSecondaryButton(label = "목록으로", onClick = { careDetailId = null })
+                                } else if (careDetailId != null && scopedFeed == null) {
                                     CircularProgressIndicator()
                                     Text("기록 확인 중")
                                 } else if (careDetailId != null && record == null) {
@@ -498,73 +520,56 @@ fun PetWorldApp(
                             }
                         }
                     } else if (tab == PrimaryTab.RECORDS) {
-                        key(current.id) {
-                            CareRecordList(
-                                petName = current.name,
-                                petId = current.id,
-                                observeHistory = observeCareHistory,
-                                selectedType = selectedTypeFilter,
-                                selectedRange = selectedRange,
-                                onTypeChange = { selectedTypeFilter = it },
-                                onRangeChange = { selectedRange = it },
-                                onAdd = { choosingCareType = true },
-                                onView = { careDetailId = it },
-                                modifier = Modifier.fillMaxSize().padding(horizontal = PetSpacing.large, vertical = PetSpacing.small),
-                                showTitle = false,
-                            )
-                        }
+                        recordList(current, Modifier.fillMaxSize().padding(PetSpacing.large))
                     } else Column(
-                        modifier = Modifier.fillMaxSize().verticalScroll(
-                            key(tab, current.id) { rememberScrollState() }
-                        )
-                            .padding(horizontal = PetSpacing.large,
-                                vertical = if (tab == PrimaryTab.HOME && fontScale < 1.3f) PetSpacing.small else PetSpacing.large),
+                        modifier = Modifier.fillMaxSize().verticalScroll(tabContentScroll)
+                            .padding(PetSpacing.large),
                         verticalArrangement = Arrangement.spacedBy(
-                            if (tab == PrimaryTab.HOME || tab == PrimaryTab.MORE ||
-                                tab == PrimaryTab.HEALTH || tab == PrimaryTab.INSIGHTS
+                            if (tab == PrimaryTab.HOME ||
+                                (tab == PrimaryTab.MORE && compactUi)
                             ) PetSpacing.medium else PetSpacing.xLarge
                         ),
                     ) {
                         when (tab) {
                             PrimaryTab.HOME -> PetHomeScreen(
                                 selected = current,
-                                photoStore = photoStore,
                                 records = records,
+                                today = today,
                                 onEdit = { openEditor(current.id, returnToManager = false) },
                                 onQuickAdd = { choosingCareType = true },
                                 onViewRecord = { careDetailId = it },
                                 onViewType = ::openFilteredRecords,
-                                onSwitchPet = { showSwitcher = true },
-                                onViewAll = { selectedTypeFilter = null; selectedRange = CareRange.ALL; tab = PrimaryTab.RECORDS },
-                                onViewToday = { selectedTypeFilter = null; selectedRange = CareRange.TODAY; tab = PrimaryTab.RECORDS },
+                                onSaveChecklist = { onSaveAdoptionChecklist(current.id, it) },
                                 expandedLayout = expandedUi,
                             )
                             PrimaryTab.RECORDS -> Unit
                             PrimaryTab.HEALTH -> PetHealthScreen(
                                 petName = current.name,
+                                petId = current.id,
+                                checklist = current.adoptionChecklist,
+                                onSaveChecklist = { onSaveAdoptionChecklist(current.id, it) },
                                 records = records,
                                 onAddWeight = { startCare(CareType.WEIGHT) },
                                 onViewRecord = { careDetailId = it },
-                                showTitle = expandedUi,
                             )
                             PrimaryTab.INSIGHTS -> CareStatisticsScreen(
                                 petName = current.name,
                                 records = records,
                                 period = statisticsRange,
+                                today = today,
                                 onPeriodChange = { statisticsRange = it },
                                 expandedLayout = expandedUi,
-                                showTitle = expandedUi,
                             )
                             PrimaryTab.MORE -> SettingsContent(
-                                themeMode = themeMode,
                                 guestScope = guestScope,
-                                profileCount = petState.profiles.size,
                                 onOpenAccount = onOpenAccount,
+                                themeMode = themeMode,
+                                profileCount = petState.profiles.size,
                                 onThemeModeChange = onThemeModeChange,
                                 onManage = { showManager = true },
                                 onAdd = { openEditor(null, returnToManager = false) },
-                                restoring = restoring,
-                                onRestoreBackup = onRestoreBackup,
+                                backupUi = backupUi,
+                                onPickRestore = onPickRestore,
                             )
                         }
                     }
@@ -684,83 +689,130 @@ private fun FeaturePlaceholder(title: String, description: String) {
 
 @Composable
 private fun SettingsContent(
-    themeMode: ThemeMode,
     guestScope: Boolean,
-    profileCount: Int,
     onOpenAccount: (() -> Unit)?,
+    themeMode: ThemeMode,
+    profileCount: Int,
     onThemeModeChange: (ThemeMode) -> Unit,
     onManage: () -> Unit,
     onAdd: () -> Unit,
-    restoring: Boolean,
-    onRestoreBackup: suspend (Uri, CharArray) -> Result<Unit>,
+    backupUi: PetBackupUiState,
+    onPickRestore: () -> Unit,
 ) {
     val context = LocalContext.current
-    var showInfo by rememberSaveable { mutableStateOf(false) }
-    var showThemePicker by rememberSaveable { mutableStateOf(false) }
-    Text("더보기", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-    if (onOpenAccount != null) {
-        PetMenuRow(
-            icon = PetIcons.Sync,
-            label = "계정 및 클라우드",
-            detail = if (guestScope) "로그인하지 않음 · 기기 기록 사용" else "계정 관리 및 동기화 상태 확인",
-            onClick = onOpenAccount,
-            emphasized = true,
-        )
-    }
-    PetMenuRow(
-        icon = PetIcons.Profile, label = "프로필 관리", detail = "반려동물 관리 · 등록 ${profileCount}개", onClick = onManage,
+    val compactActions = useCompactPetLayout(
+        LocalConfiguration.current.screenWidthDp,
+        LocalDensity.current.fontScale,
     )
-    PetMenuRow(icon = PetIcons.Add, label = "반려동물 추가", onClick = onAdd)
-    val choices = listOf(ThemeMode.SYSTEM to "시스템", ThemeMode.LIGHT to "라이트", ThemeMode.DARK to "다크")
-    PetMenuRow(icon = PetIcons.Settings, label = "화면 설정",
-        detail = choices.first { it.first == themeMode }.second, onClick = { showThemePicker = true })
-    if (showThemePicker) {
-        AlertDialog(
-            onDismissRequest = { showThemePicker = false },
-            title = { Text("화면 모드") },
-            text = {
-                Column {
-                    choices.forEach { (mode, label) ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget)
-                                .selectable(selected = themeMode == mode, role = Role.RadioButton,
-                                    onClick = { onThemeModeChange(mode); showThemePicker = false }),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-                        ) {
-                            RadioButton(selected = themeMode == mode, onClick = null)
-                            Text(label, style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
+    Text("설정", style = MaterialTheme.typography.headlineLarge)
+    if (onOpenAccount != null) {
+        PetSecondaryButton(if (guestScope) "계정으로 로그인" else "계정 및 동기화 관리", onClick = onOpenAccount)
+    }
+    PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+        ) {
+            Text(
+                "반려동물 프로필",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "등록 ${profileCount}개",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (compactActions) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+            ) {
+                PetPrimaryButton(
+                    label = "프로필 관리",
+                    onClick = onManage,
+                    modifier = Modifier.weight(1.8f),
+                )
+                PetSecondaryButton(
+                    label = "추가",
+                    onClick = onAdd,
+                    modifier = Modifier.weight(1f).semantics {
+                        contentDescription = "반려동물 추가"
+                    },
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+            ) {
+                PetPrimaryButton(
+                    label = "프로필 관리",
+                    onClick = onManage,
+                    modifier = Modifier.weight(1f),
+                )
+                PetSecondaryButton(
+                    label = "반려동물 추가",
+                    onClick = onAdd,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+    PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+        Text("화면 모드", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+        ) {
+            listOf(
+                ThemeMode.SYSTEM to "시스템",
+                ThemeMode.LIGHT to "라이트",
+                ThemeMode.DARK to "다크",
+            ).forEach { (mode, label) ->
+                Row(
+                    modifier = Modifier.weight(1f)
+                        .heightIn(min = PetSpacing.minTouchTarget)
+                        .selectable(
+                            selected = themeMode == mode,
+                            role = Role.RadioButton,
+                            onClick = { onThemeModeChange(mode) },
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
+                ) {
+                    RadioButton(
+                        selected = themeMode == mode,
+                        onClick = null,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                    )
                 }
-            },
-            confirmButton = { TextButton(onClick = { showThemePicker = false }) { Text("닫기") } },
-        )
+            }
+        }
     }
     if (guestScope) {
-        PetBackupSection(restoring = restoring, onRestore = onRestoreBackup)
+        PetBackupSection(backupUi, onPickRestore)
     } else {
-        PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-            Text("백업·복원", style = MaterialTheme.typography.titleMedium)
-            Text("현재 Google 계정의 로컬 데이터는 별도로 보관됩니다. 계정별 암호화 백업·복원은 검증 완료 후 제공됩니다.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text("계정별 암호화 백업·복원은 검증 완료 후 제공됩니다.")
     }
-    PetMenuRow(icon = PetIcons.Lock, label = "개인정보처리방침", onClick = {
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://hebi10.github.io/PetWorld/privacy-policy.html")))
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, "브라우저 앱을 찾을 수 없습니다.", Toast.LENGTH_SHORT).show()
-        }
-    })
-    PetMenuRow(icon = PetIcons.Info, label = "앱 정보", onClick = { showInfo = true })
-    if (showInfo) {
-        val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
-        AlertDialog(
-            onDismissRequest = { showInfo = false },
-            title = { Text("앱 정보") },
-            text = { Text(listOfNotNull("PetWorld", version?.let { "버전 $it" }).joinToString("\n")) },
-            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("닫기") } },
-        )
-    }
+    PetSecondaryButton(
+        label = "개인정보처리방침",
+        modifier = Modifier.fillMaxWidth(),
+        onClick = {
+            try {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://hebi10.github.io/PetWorld/privacy-policy.html"))
+                )
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, "브라우저 앱을 찾을 수 없습니다.", Toast.LENGTH_SHORT).show()
+            }
+        },
+    )
 }

@@ -54,6 +54,7 @@ service cloud.firestore {
           'id', 'schemaVersion', 'revision', 'name', 'species',
           'isArchived', 'createdAtMs', 'updatedAtMs',
           'breed', 'birthday', 'estimatedAgeYears', 'sex',
+          'vaccinationHistoryChecked', 'nextVaccinationDate', 'firstCheckupBooked', 'clinicName', 'clinicPhone',
           'neuterStatus', 'notes', 'photoFile', 'deletedAtMs', 'lastSyncOpId'
         ]) &&
         data.id == petId && textBetween(data.id, 100) &&
@@ -69,6 +70,14 @@ service cloud.firestore {
         optionalNumber(data, 'estimatedAgeYears', 0, 100) &&
         optionalText(data, 'sex', 40) &&
         optionalText(data, 'neuterStatus', 40) &&
+        data.get('vaccinationHistoryChecked', false) is bool &&
+        data.get('firstCheckupBooked', false) is bool &&
+        (!('nextVaccinationDate' in data) ||
+          (data.nextVaccinationDate is string &&
+           data.nextVaccinationDate.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'))) &&
+        (!('clinicName' in data) || (textBetween(data.clinicName, 80) && 'clinicPhone' in data)) &&
+        (!('clinicPhone' in data) || (textBetween(data.clinicPhone, 40) &&
+           data.clinicPhone.matches('^[+]?[0-9 ()-]+$'))) &&
         optionalText(data, 'notes', 2000) &&
         optionalText(data, 'photoFile', 100) &&
         optionalNumber(data, 'deletedAtMs', 1, 9999999999999);
@@ -83,7 +92,7 @@ service cloud.firestore {
           'id', 'petId', 'schemaVersion', 'revision', 'type', 'occurredAtMs',
           'timezoneId', 'note', 'createdAtMs', 'updatedAtMs',
           'foodKind', 'foodProductName', 'foodServedMilli', 'foodConsumedMilli',
-          'foodUnit', 'waterMl', 'eliminationKind', 'eliminationCount',
+          'foodUnit', 'waterMl', 'eliminationKind', 'eliminationCount', 'stoolCondition',
           'activityKind', 'activityMinutes', 'weightGrams', 'weightInputUnit',
           'photoFile', 'deletedAtMs', 'lastSyncOpId'
         ]) &&
@@ -105,6 +114,8 @@ service cloud.firestore {
         optionalNumber(data, 'waterMl', 0, 1000000000) &&
         optionalText(data, 'eliminationKind', 40) &&
         optionalNumber(data, 'eliminationCount', 0, 100) &&
+        (!('stoolCondition' in data) || (data.type == 'ELIMINATION' &&
+          data.eliminationKind == 'STOOL' && data.stoolCondition in ['FORMED','SOFT','WATERY','HARD'])) &&
         optionalText(data, 'activityKind', 40) &&
         optionalNumber(data, 'activityMinutes', 0, 1440) &&
         optionalNumber(data, 'weightGrams', 0, 9999999999999) &&

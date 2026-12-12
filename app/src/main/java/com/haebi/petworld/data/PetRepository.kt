@@ -97,6 +97,7 @@ class PetRepository(
                 isArchived = previous?.isArchived ?: false,
                 createdAt = previous?.createdAt ?: now,
                 updatedAt = now,
+                adoptionChecklist = previous?.adoptionChecklist ?: AdoptionChecklist(),
             )
             val snapshot = try {
                 database.withTransaction {
@@ -116,6 +117,29 @@ class PetRepository(
             _loadStatus.value = PetLoadStatus.Ready
             if (previous?.photoFile != photo && scope == LocalAccountScope.Guest) photos.delete(previous?.photoFile)
             value
+        }
+    }
+
+    suspend fun saveAdoptionChecklist(id: String, checklist: AdoptionChecklist) = mutex.withLock {
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable) {
+            checklist.validationError()?.let { throw IllegalArgumentException(it) }
+            val snapshot = database.withTransaction {
+                val pet = dao.find(id)?.takeUnless { it.isArchived }
+                    ?: error("반려동물 프로필을 찾을 수 없습니다.")
+                val next = pet.copy(
+                    vaccinationHistoryChecked = checklist.vaccinationHistoryChecked,
+                    nextVaccinationDate = checklist.nextVaccinationDate?.toString(),
+                    firstCheckupBooked = checklist.firstCheckupBooked,
+                    clinicName = checklist.clinicName.trim(),
+                    clinicPhone = checklist.clinicPhone.trim(),
+                    updatedAt = System.currentTimeMillis(),
+                )
+                check(dao.update(next) == 1)
+                outbox.petChanged(pet, next)
+                dao.list().map { it.toDomain() }
+            }
+            _profiles.value = snapshot
         }
     }
 

@@ -2,10 +2,12 @@ package com.haebi.petworld
 
 import android.content.Context
 import android.graphics.Bitmap
-import java.io.File
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.haebi.petworld.data.CareDraft
+import com.haebi.petworld.data.CareType
+import com.haebi.petworld.data.EliminationKind
 import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.backup.PetWorldBackupExporter
 import com.haebi.petworld.data.backup.PetWorldBackupRestorer
@@ -13,6 +15,7 @@ import com.haebi.petworld.data.backup.PetWorldMutationGate
 import com.haebi.petworld.data.backup.PetWorldRecoveryJournal
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
+import com.haebi.petworld.data.toEntity
 import com.haebi.petworld.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -26,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -63,7 +67,24 @@ class BackupRestoreDeviceTest {
             bitmap.recycle()
         }
         val originalPhoto = photo.readBytes()
-        database.petDao().insert(pet(id, photoName))
+        val originalPet = pet(id, photoName).copy(
+            vaccinationHistoryChecked = true,
+            nextVaccinationDate = "2026-12-05",
+            firstCheckupBooked = true,
+            clinicName = "우리동물병원",
+            clinicPhone = "02-123-4567",
+        )
+        val stool = CareDraft(
+            petId = id,
+            type = CareType.ELIMINATION,
+            occurredAt = 1L,
+            timezoneId = "Asia/Seoul",
+            amount = "1",
+            eliminationKind = EliminationKind.STOOL,
+            note = "관찰 메모",
+        ).toEntity(now = 1L, photoFile = photoName).copy(stoolCondition = "FORMED")
+        database.petDao().insert(originalPet)
+        database.careDao().insert(stool)
         settings.selectPet(id)
         settings.setThemeMode(ThemeMode.DARK)
         val bytes = ByteArrayOutputStream().also {
@@ -78,7 +99,8 @@ class BackupRestoreDeviceTest {
         PetWorldBackupRestorer(context, database, settings)
             .restoreFromStream(ByteArrayInputStream(bytes), "qa-secret-password".toCharArray())
 
-        assertEquals(id, database.petDao().list().single().id)
+        assertEquals(originalPet, database.petDao().list().single())
+        assertEquals(stool, database.careDao().listAll().single())
         assertEquals(id, settings.selectedPetId.first())
         assertEquals(ThemeMode.DARK, settings.themeMode.first())
         assertTrue(photo.readBytes().contentEquals(originalPhoto))

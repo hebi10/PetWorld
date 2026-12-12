@@ -4,11 +4,14 @@ import android.content.Context
 import com.haebi.petworld.data.account.LocalAccountScope
 import com.haebi.petworld.data.account.isGuest
 import android.net.Uri
+import android.util.Log
+import com.haebi.petworld.data.backup.BackupPreview
 import com.haebi.petworld.data.backup.PetWorldBackupRestorer
 import com.haebi.petworld.data.backup.PetWorldRecoveryJournal
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.haebi.petworld.data.AdoptionChecklist
 import com.haebi.petworld.data.CareDraft
 import com.haebi.petworld.data.CareHistoryPage
 import com.haebi.petworld.data.CareHistoryRequest
@@ -22,9 +25,10 @@ import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.chooseActivePet
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
+import com.haebi.petworld.ui.screens.PetBackupUiState
 import com.haebi.petworld.ui.theme.ThemeMode
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
@@ -98,6 +102,15 @@ class MainViewModel(
     val photoStore: PetPhotoStore = pets.photoStore
     private val reloadCare = MutableStateFlow(0L)
     private val readScope = MutableStateFlow<CareReadScope>(CareReadScope.All)
+    private val sessionSelection = MutableStateFlow<String?>(null)
+    val backupUi = PetBackupUiState(
+        appContext,
+        viewModelScope,
+        previewRestore = { uri, password ->
+            resultUnlessCancelled { PetWorldBackupRestorer(appContext).previewFromUri(uri, password) }
+        },
+        restore = ::restoreBackup,
+    )
 
     fun setCareReadScope(scope: CareReadScope) { readScope.value = scope }
 
@@ -108,35 +121,38 @@ class MainViewModel(
 
     fun retryCare() { reloadCare.value += 1L }
 
-    suspend fun restoreBackup(source: Uri, password: CharArray): Result<Unit> {
+    private suspend fun restoreBackup(source: Uri, password: CharArray, preview: BackupPreview): Result<Unit> {
         if (!accountScope.isGuest) {
             return Result.failure(
                 IllegalStateException("로그인 계정의 백업 복원은 계정별 복구가 준비된 뒤 사용할 수 있습니다.")
             )
         }
-        if (restoring.value) {
+        if (!restoring.compareAndSet(expect = false, update = true)) {
             return Result.failure(IllegalStateException("복원 작업이 이미 진행 중입니다."))
         }
-        val secret = password.copyOf()
-        return viewModelScope.async {
-            restoring.value = true
-            try {
-                PetWorldBackupRestorer(appContext).restoreFromUri(source, secret)
+        return try {
+            PetWorldBackupRestorer(appContext).restoreFromUri(source, password, preview)
+            sessionSelection.value = null
+            pets.refresh()
+            retryCare()
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            recoveryBlocked.value = PetWorldRecoveryJournal(appContext).hasPending()
+            if (!recoveryBlocked.value) {
                 pets.refresh()
                 retryCare()
-                Result.success(Unit)
-            } catch (error: Exception) {
-                recoveryBlocked.value = PetWorldRecoveryJournal(appContext).hasPending()
-                if (!recoveryBlocked.value) {
-                    pets.refresh()
-                    retryCare()
-                }
-                Result.failure(error)
-            } finally {
-                secret.fill('\u0000')
-                restoring.value = false
             }
-        }.await()
+            Result.failure(error)
+        } finally {
+            restoring.value = false
+        }
+    }
+
+    override fun onCleared() {
+        backupUi.clear()
+        super.onCleared()
     }
 
     suspend fun saveCare(draft: CareDraft): Result<CareEntity> = resultUnlessCancelled {
@@ -153,10 +169,14 @@ class MainViewModel(
         initialValue = ThemeMode.SYSTEM,
     )
 
+    private val selectedPet = preferences.selectedPetId.catch { error ->
+        if (error is IOException) emit(null) else throw error
+    }
+
     val petUiState = combine(
-        pets.profiles, pets.loadStatus, preferences.selectedPetId
-    ) { profiles, status, selected ->
-        PetUiState(status, profiles, chooseActivePet(profiles, selected))
+        pets.profiles, pets.loadStatus, selectedPet, sessionSelection,
+    ) { profiles, status, selected, session ->
+        PetUiState(status, profiles, chooseActivePet(profiles, session ?: selected))
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
@@ -200,29 +220,42 @@ class MainViewModel(
 
     fun selectPet(id: String) {
         if (petUiState.value.activeProfiles.none { it.id == id }) return
-        viewModelScope.launch { preferences.selectPet(id) }
+        viewModelScope.launch { rememberSelection(id) }
     }
 
     suspend fun savePet(draft: PetDraft): Result<PetProfile> = resultUnlessCancelled {
         val saved = pets.save(draft)
-        preferences.selectPet(saved.id)
+        if (!saved.isArchived) rememberSelection(saved.id)
         saved
     }
 
+    suspend fun saveAdoptionChecklist(id: String, checklist: AdoptionChecklist): Result<Unit> =
+        resultUnlessCancelled { pets.saveAdoptionChecklist(id, checklist) }
+
     suspend fun setArchived(id: String, archived: Boolean): Result<Unit> = resultUnlessCancelled {
-        val selectedBefore = preferences.selectedPetId.first()
+        val selectedBefore = sessionSelection.value ?: selectedPet.first()
         pets.setArchived(id, archived)
         if (archived && selectedBefore == id) {
-            preferences.selectPet(pets.profiles.value.firstOrNull { !it.isArchived }?.id)
+            rememberSelection(pets.profiles.value.firstOrNull { !it.isArchived }?.id)
         }
-        if (!archived) preferences.selectPet(id)
+        if (!archived) rememberSelection(id)
     }
 
     suspend fun deletePet(id: String): Result<Unit> = resultUnlessCancelled {
-        val selectedBefore = preferences.selectedPetId.first()
+        val selectedBefore = sessionSelection.value ?: selectedPet.first()
         pets.deleteForever(id)
         if (selectedBefore == id) {
-            preferences.selectPet(pets.profiles.value.firstOrNull { !it.isArchived }?.id)
+            rememberSelection(pets.profiles.value.firstOrNull { !it.isArchived }?.id)
+        }
+    }
+
+    private suspend fun rememberSelection(id: String?) {
+        sessionSelection.value = id
+        try {
+            preferences.selectPet(id)
+        } catch (_: IOException) {
+            // A preference write may fail after Room has committed the profile change.
+            Log.w("PetWorld", "Could not save the last selected pet")
         }
     }
 
