@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -68,6 +69,8 @@ import com.haebi.petworld.ui.components.PetEmptyState
 import com.haebi.petworld.ui.components.PetPrimaryButton
 import com.haebi.petworld.ui.components.PetSecondaryButton
 import com.haebi.petworld.ui.components.PetSurfaceCard
+import com.haebi.petworld.ui.components.PetIcon
+import com.haebi.petworld.ui.icons.PetIcons
 import com.haebi.petworld.ui.theme.PetSpacing
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
@@ -375,7 +378,7 @@ private fun CareRecordCompactRow(record: CareEntity, onClick: () -> Unit) {
             ) {
                 Text(type.label, style = MaterialTheme.typography.labelLarge)
                 if (record.photoFile != null) {
-                    Text("사진 첨부", style = MaterialTheme.typography.labelMedium)
+                    PetIcon(PetIcons.Attachment, contentDescription = "사진 첨부", modifier = Modifier.size(18.dp))
                 }
                 Text(
                     record.historyClock(),

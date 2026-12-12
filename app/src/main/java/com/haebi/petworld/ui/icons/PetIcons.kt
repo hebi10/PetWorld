@@ -3,6 +3,8 @@ package com.haebi.petworld.ui.icons
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.AttachFile
@@ -86,6 +88,8 @@ object PetIcons {
     val Observation: ImageVector = Icons.Outlined.AutoAwesome
 
     // Shared actions
+    val Expand: ImageVector = Icons.Outlined.KeyboardArrowDown
+    val Chevron: ImageVector = Icons.Outlined.ChevronRight
     val Add: ImageVector = Icons.Outlined.Add
     val Edit: ImageVector = Icons.Outlined.Edit
     val Delete: ImageVector = Icons.Outlined.DeleteOutline

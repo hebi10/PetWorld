@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -306,9 +307,11 @@ private fun TodayCareItem(
             ) {
                 Text(
                     "마지막 ${homeRecordTimeLabel(latest, today)}",
+                    modifier = Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
+                PetIcon(PetIcons.Chevron, contentDescription = null, modifier = Modifier.size(16.dp))
             }
         }
     }
