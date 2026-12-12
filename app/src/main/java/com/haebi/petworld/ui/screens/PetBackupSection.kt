@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +38,12 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
-fun PetBackupSection(state: PetBackupUiState, onPickRestore: () -> Unit) {
+fun PetBackupSection(
+    state: PetBackupUiState,
+    onPickRestore: () -> Unit,
+    onLocatePhoto: (String, String?) -> Unit,
+    canExport: Boolean = true,
+) {
     val stage = state.stage
     val enabled = stage == BackupStage.Idle
     val progress = when (stage) {
@@ -50,17 +56,22 @@ fun PetBackupSection(state: PetBackupUiState, onPickRestore: () -> Unit) {
     }
     PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Text("데이터 관리", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "프로필·기록·사진·설정을 암호화해 백업·복원합니다.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        PetPrimaryButton(
-            label = "암호화 백업 생성",
-            modifier = Modifier.fillMaxWidth(),
-            enabled = enabled,
-            onClick = state::startExport,
-        )
+        if (canExport) {
+            val lastBackup by state.lastBackupMillis.collectAsStateWithLifecycle(initialValue = null)
+            Text(
+                lastBackup?.let { millis ->
+                    "최근 백업 생성 · " + BACKUP_DATE.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
+                } ?: "최근 백업 생성 일시가 없습니다.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            PetPrimaryButton(
+                label = "암호화 백업 생성",
+                modifier = Modifier.fillMaxWidth(),
+                enabled = enabled,
+                onClick = state::startExport,
+            )
+        }
         PetSecondaryButton(
             label = "백업 파일 복원",
             modifier = Modifier.fillMaxWidth(),
@@ -68,7 +79,8 @@ fun PetBackupSection(state: PetBackupUiState, onPickRestore: () -> Unit) {
             onClick = { state.chooseRestoreFile(onPickRestore) },
         )
         Text(
-            "복원하면 현재 프로필·생활 기록·설정을 백업 내용으로 교체합니다. 암호를 잊으면 백업을 열 수 없습니다.",
+            if (canExport) "프로필·생활 기록·사진·설정을 암호화합니다. 복원 시 현재 데이터를 교체하며 암호를 잊으면 파일을 열 수 없습니다."
+            else "기존 PetWorld 백업 파일과 암호가 있으면 기록을 복원할 수 있습니다.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -85,6 +97,12 @@ fun PetBackupSection(state: PetBackupUiState, onPickRestore: () -> Unit) {
                     MaterialTheme.colorScheme.onSurface
                 },
             )
+            if (enabled) feedback?.missingPhoto?.let { missing ->
+                PetSecondaryButton(
+                    label = if (missing.recordId == null) "프로필 확인" else "해당 기록 확인",
+                    onClick = { onLocatePhoto(missing.petId, missing.recordId) },
+                )
+            }
         }
     }
 }
@@ -200,28 +218,23 @@ private fun RestoreConfirmationDialog(state: PetBackupUiState, stage: BackupStag
     } ?: "생성일 정보 없음 (이전 백업)"
     AlertDialog(
         onDismissRequest = state::dismissDialog,
-        title = { Text("기존 데이터를 교체할까요?") },
+        title = {
+            Text("기존 데이터를 교체할까요?", color = MaterialTheme.colorScheme.error)
+        },
         text = {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp),
                 verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
             ) {
                 item {
-                    Text(
-                        "확인한 백업",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
+                    Text("현재 프로필·생활 기록·사진 연결·화면 설정이 백업 내용으로 교체됩니다.",
+                        color = MaterialTheme.colorScheme.error)
                 }
-                item { Text(stage.fileName) }
+                item { Text("현재 기기 · 반려동물 ${preview.currentPetCount}마리 · 생활 기록 ${preview.currentRecordCount}건") }
+                item { Text("백업 파일 · 반려동물 ${preview.petNames.size}마리 · 생활 기록 ${preview.recordCount}건") }
                 item { Text("백업 생성일 · $createdAt") }
-                item { Text("반려동물 ${preview.petNames.size}마리 · 생활 기록 ${preview.recordCount}건") }
+                item { Text(stage.fileName) }
                 items(preview.petNames) { name -> Text(name) }
-                item {
-                    Text(
-                        "현재 프로필·생활 기록·사진 연결·화면 설정이 백업 내용으로 교체됩니다.",
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
             }
         },
         confirmButton = {

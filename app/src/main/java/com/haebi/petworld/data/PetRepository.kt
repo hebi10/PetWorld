@@ -115,7 +115,7 @@ class PetRepository(
             }
             _profiles.value = snapshot
             _loadStatus.value = PetLoadStatus.Ready
-            if (previous?.photoFile != photo && scope == LocalAccountScope.Guest) photos.delete(previous?.photoFile)
+            if (previous?.photoFile != photo && scope == LocalAccountScope.Guest) photos.deleteUnused(database, listOf(previous?.photoFile))
             value
         }
     }
@@ -179,8 +179,7 @@ class PetRepository(
             }
             _profiles.value = snapshot
             if (scope == LocalAccountScope.Guest) {
-                photos.delete(target.photoFile)
-                attachments.forEach { photos.delete(it) }
+                photos.deleteUnused(database, attachments + target.photoFile)
             }
         }
     }

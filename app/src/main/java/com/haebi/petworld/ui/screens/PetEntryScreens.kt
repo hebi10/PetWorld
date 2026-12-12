@@ -65,6 +65,7 @@ fun PetWelcomeScreen(
     onPickRestore: () -> Unit,
     allowGuestBackup: Boolean = true,
     onOpenAccount: (() -> Unit)? = null,
+    onLocatePhoto: (String, String?) -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -112,7 +113,7 @@ fun PetWelcomeScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (allowGuestBackup) PetBackupSection(backupUi, onPickRestore)
+        if (allowGuestBackup) PetBackupSection(backupUi, onPickRestore, onLocatePhoto, canExport = archivedCount > 0)
     }
 }
 

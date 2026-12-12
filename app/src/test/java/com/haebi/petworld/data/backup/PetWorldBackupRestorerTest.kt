@@ -314,8 +314,75 @@ class PetWorldBackupRestorerTest {
         }
     }
 
-    private fun encryptedLegacyArchive(password: CharArray, createdAt: Long? = 5L): ByteArray {
-        val payload = """
+    @Test fun unsupportedBackupCannotReplaceOrPreviewExistingData() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
+        val restorer = PetWorldBackupRestorer(context, database)
+        val password = "backup-test-secret".toCharArray()
+        try {
+            database.petDao().insert(pet("existing", null))
+            database.careDao().insert(care("keep", "existing"))
+            for ((key, value) in listOf(
+                "species" to "NEW", "sex" to "INVALID", "neuterStatus" to "INVALID",
+                "type" to "FUTURE", "eliminationKind" to "FUTURE", "eliminationCount" to 0,
+                "eliminationCount" to 4294967297L, "weightInputUnit" to "OZ",
+                "timezoneId" to "Not/AZone",
+            )) {
+                val bytes = encryptedLegacyArchive(password) { json ->
+                    val pet = key in setOf("species", "sex", "neuterStatus")
+                    json.getJSONArray(if (pet) "pets" else "careEntries").getJSONObject(0).put(key, value)
+                }
+                val preview = runCatching { restorer.previewFromStream(bytes.inputStream(), password) }
+                assertTrue(key, preview.exceptionOrNull() is BackupProblem)
+                val result = runCatching { restorer.restoreFromStream(bytes.inputStream(), password) }
+                assertTrue(key, result.exceptionOrNull() is BackupProblem)
+                assertEquals("existing", database.petDao().list().single().id)
+                assertEquals("keep", database.careDao().listAll().single().id)
+                assertFalse(PetWorldRecoveryJournal(context).hasPending())
+            }
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test fun missingLocalPhotoKeepsOriginalAndCanBeRepairedBeforeRestore() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
+        val password = "backup-test-secret".toCharArray()
+        val restorer = PetWorldBackupRestorer(context, db)
+        val exporter = PetWorldBackupExporter(context, db)
+        val bytes = encryptedLegacyArchive(password)
+        try {
+            db.petDao().insert(pet("cat", null))
+            val row = care("observation", "cat").copy(type = "ELIMINATION", waterMl = null,
+                eliminationKind = "STOOL", eliminationCount = 1, photoFile = "pet_missing-pw02.jpg")
+            db.careDao().insert(row)
+            val error = runCatching { exporter.exportToStream(ByteArrayOutputStream(), password) }.exceptionOrNull()
+            assertTrue(error is MissingLocalPhoto)
+            assertEquals("observation", (error as MissingLocalPhoto).recordId)
+            assertFalse(error.message.orEmpty().contains("pet_missing"))
+            assertTrue(runCatching { restorer.restoreFromStream(bytes.inputStream(), password) }
+                .exceptionOrNull() is MissingLocalPhoto)
+            assertEquals(row, db.careDao().find(row.id))
+            assertFalse(PetWorldRecoveryJournal(context).hasPending())
+            db.careDao().update(row.copy(photoFile = null))
+            exporter.exportToStream(ByteArrayOutputStream(), password)
+            val preview = restorer.previewFromStream(bytes.inputStream(), password)
+            assertEquals(1, preview.currentPetCount)
+            assertEquals(1, preview.currentRecordCount)
+            restorer.restoreFromStream(bytes.inputStream(), password, preview)
+            assertEquals("legacy-pet", db.petDao().list().single().id)
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun encryptedLegacyArchive(
+        password: CharArray,
+        createdAt: Long? = 5L,
+        change: (JSONObject) -> Unit = {},
+    ): ByteArray {
+        val source = """
             {
               "schemaVersion": 2,
               "pets": [{
@@ -335,7 +402,8 @@ class PetWorldBackupRestorerTest {
               }],
               "settings": {"themeMode": "DARK", "selectedPetId": "legacy-pet"}
             }
-        """.trimIndent().toByteArray(Charsets.UTF_8)
+        """.trimIndent()
+        val payload = JSONObject(source).apply(change).toString().toByteArray(Charsets.UTF_8)
         val digest = MessageDigest.getInstance("SHA-256").digest(payload)
             .joinToString("") { "%02x".format(it) }
         val entry = JSONObject()

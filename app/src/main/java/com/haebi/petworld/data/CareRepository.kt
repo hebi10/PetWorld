@@ -78,7 +78,7 @@ class CareRepository(
                 if (freshPhoto != null) photos.delete(freshPhoto)
                 throw error
             }
-            if (previous?.photoFile != result.photoFile && scope == LocalAccountScope.Guest) photos.delete(previous?.photoFile)
+            if (previous?.photoFile != result.photoFile && scope == LocalAccountScope.Guest) photos.deleteUnused(database, listOf(previous?.photoFile))
             result
         }
     }
@@ -95,7 +95,7 @@ class CareRepository(
                 outbox.recordChanged(found, null)
                 found
             }
-            if (scope == LocalAccountScope.Guest) photos.delete(removed.photoFile)
+            if (scope == LocalAccountScope.Guest) photos.deleteUnused(database, listOf(removed.photoFile))
         }
     }
 }

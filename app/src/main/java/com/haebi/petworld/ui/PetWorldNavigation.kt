@@ -244,6 +244,21 @@ fun PetWorldApp(
         showSwitcher = false
     }
 
+    fun locatePhoto(petId: String, recordId: String?) {
+        val pet = petState.profiles.firstOrNull { it.id == petId } ?: return
+        when {
+            pet.isArchived -> showManager = true
+            recordId == null -> openEditor(petId, returnToManager = false)
+            else -> {
+                if (current?.id != petId) onSelectPet(petId)
+                tab = PrimaryTab.RECORDS
+                selectedRange = CareRange.ALL
+                selectedTypeFilter = null
+                careDetailId = recordId
+            }
+        }
+    }
+
     fun returnFromEditor() {
         showEditor = false
         showManager = editorFromManager
@@ -299,7 +314,7 @@ fun PetWorldApp(
                         PetAvatar(photoStore, current.name, current.photoFile, size = 36.dp)
                         Text(current.name, style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f))
-                        Icon(PetIcons.More, contentDescription = null,
+                        Icon(PetIcons.Expand, contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -389,6 +404,7 @@ fun PetWorldApp(
                     current == null -> PetWelcomeScreen(
                         allowGuestBackup = guestScope,
                         onOpenAccount = onOpenAccount,
+                        onLocatePhoto = ::locatePhoto,
                         archivedCount = petState.profiles.count { it.isArchived },
                         onStart = { openEditor(null, returnToManager = false) },
                         onManageArchived = { showManager = true },
@@ -421,7 +437,7 @@ fun PetWorldApp(
                     careEditorType != null -> {
                         val chosenType = careEditorType!!
                         val existingCare = careEditId?.let { targetId ->
-                            records.firstOrNull { it.id == targetId }
+                            records.firstOrNull { it.id == targetId && it.petId == current.id }
                         }
                         if (careEditId != null && existingCare == null) {
                             Column(modifier = Modifier.padding(PetSpacing.large)) {
@@ -459,7 +475,7 @@ fun PetWorldApp(
                         )
                     }
                     careDetailId != null && !(expandedUi && tab == PrimaryTab.RECORDS) -> {
-                        val record = records.firstOrNull { it.id == careDetailId }
+                        val record = records.firstOrNull { it.id == careDetailId && it.petId == current.id }
                         Column(
                             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                                 .padding(PetSpacing.large),
@@ -469,6 +485,7 @@ fun PetWorldApp(
                                 Text("기록을 찾을 수 없습니다.", style = MaterialTheme.typography.bodyLarge)
                                 PetSecondaryButton(label = detailBackLabel, onClick = { careDetailId = null })
                             } else CareRecordDetail(
+                                petName = current.name,
                                 record = record,
                                 photoStore = photoStore,
                                 onBack = { careDetailId = null },
@@ -490,7 +507,7 @@ fun PetWorldApp(
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
                             ) {
-                                val record = records.firstOrNull { it.id == careDetailId }
+                                val record = records.firstOrNull { it.id == careDetailId && it.petId == current.id }
                                 if (careDetailId != null && careFeed is CareFeedState.Failed) {
                                     Text("기록을 불러오지 못했습니다.")
                                     Text(careFeed.message)
@@ -509,6 +526,7 @@ fun PetWorldApp(
                                     )
                                 } else {
                                     CareRecordDetail(
+                                        petName = current.name,
                                         record = record,
                                         photoStore = photoStore,
                                         onBack = { careDetailId = null },
@@ -563,6 +581,7 @@ fun PetWorldApp(
                             PrimaryTab.MORE -> SettingsContent(
                                 guestScope = guestScope,
                                 onOpenAccount = onOpenAccount,
+                                onLocatePhoto = ::locatePhoto,
                                 themeMode = themeMode,
                                 profileCount = petState.profiles.size,
                                 onThemeModeChange = onThemeModeChange,
@@ -691,6 +710,7 @@ private fun FeaturePlaceholder(title: String, description: String) {
 private fun SettingsContent(
     guestScope: Boolean,
     onOpenAccount: (() -> Unit)?,
+    onLocatePhoto: (String, String?) -> Unit,
     themeMode: ThemeMode,
     profileCount: Int,
     onThemeModeChange: (ThemeMode) -> Unit,
@@ -798,7 +818,7 @@ private fun SettingsContent(
         }
     }
     if (guestScope) {
-        PetBackupSection(backupUi, onPickRestore)
+        PetBackupSection(backupUi, onPickRestore, onLocatePhoto)
     } else {
         Text("계정별 암호화 백업·복원은 검증 완료 후 제공됩니다.")
     }
@@ -815,4 +835,9 @@ private fun SettingsContent(
             }
         },
     )
+    val version = remember(context) {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        "앱 버전 ${info.versionName} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)})"
+    }
+    Text(version, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

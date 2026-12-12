@@ -1,8 +1,5 @@
 package com.haebi.petworld.ui.screens
 
-import kotlin.math.log10
-import kotlin.math.floor
-import kotlin.math.pow
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -14,11 +11,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
@@ -62,11 +65,12 @@ import com.haebi.petworld.data.milliText
 import com.haebi.petworld.data.summarizeCare
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.PetPhotoStore
-import com.haebi.petworld.ui.components.PetAvatar
 import com.haebi.petworld.ui.components.PetEmptyState
 import com.haebi.petworld.ui.components.PetPrimaryButton
 import com.haebi.petworld.ui.components.PetSecondaryButton
 import com.haebi.petworld.ui.components.PetSurfaceCard
+import com.haebi.petworld.ui.components.PetIcon
+import com.haebi.petworld.ui.icons.PetIcons
 import com.haebi.petworld.ui.theme.PetSpacing
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
@@ -234,8 +238,16 @@ fun CareRecordList(
                     )
                 }
             } else {
-                items(page.entries, key = { "care-${it.id}" }) { record ->
-                    CareRecordCompactRow(record = record, onClick = { onView(record.id) })
+                // Keep each heading inside its first row so paging indices and scroll keys stay stable.
+                itemsIndexed(page.entries, key = { _, record -> "care-${record.id}" }) { index, record ->
+                    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                        if (startsRecordDay(page.entries, index)) {
+                            Text(record.localDate().format(historyDay),
+                                modifier = Modifier.semantics { heading() },
+                                style = MaterialTheme.typography.titleSmall)
+                        }
+                        CareRecordCompactRow(record = record, onClick = { onView(record.id) })
+                    }
                 }
                 if (loaded?.request != request) {
                     item(key = "record-loading-more") { CircularProgressIndicator() }
@@ -331,6 +343,15 @@ private fun <T> RecordFilterPicker(
     )
 }
 
+private val historyDay = DateTimeFormatter.ofPattern("yyyy년 M월 d일 (E)", Locale.KOREAN)
+private val historyTime = DateTimeFormatter.ofPattern("HH:mm", Locale.KOREAN)
+
+internal fun CareEntity.historyClock(): String =
+    Instant.ofEpochMilli(occurredAt).atZone(displayRecordZone()).format(historyTime)
+
+internal fun startsRecordDay(entries: List<CareEntity>, index: Int): Boolean =
+    index == 0 || entries[index - 1].localDate() != entries[index].localDate()
+
 @Composable
 private fun CareRecordCompactRow(record: CareEntity, onClick: () -> Unit) {
     val type = CareType.valueOf(record.type)
@@ -356,8 +377,11 @@ private fun CareRecordCompactRow(record: CareEntity, onClick: () -> Unit) {
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
                 Text(type.label, style = MaterialTheme.typography.labelLarge)
+                if (record.photoFile != null) {
+                    PetIcon(PetIcons.Attachment, contentDescription = "사진 첨부", modifier = Modifier.size(18.dp))
+                }
                 Text(
-                    record.displayDateTime(),
+                    record.historyClock(),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -412,6 +436,7 @@ fun CareRecordRow(record: CareEntity, onClick: () -> Unit) {
 
 @Composable
 fun CareRecordDetail(
+    petName: String,
     record: CareEntity,
     photoStore: PetPhotoStore,
     onBack: () -> Unit,
@@ -420,12 +445,12 @@ fun CareRecordDetail(
     onDeleted: () -> Unit,
     backLabel: String = "목록으로",
 ) {
-    var confirmDelete by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember(record.petId, record.id, record.updatedAt) { mutableStateOf(false) }
+    var deleting by remember(record.petId, record.id, record.updatedAt) { mutableStateOf(false) }
+    var error by remember(record.petId, record.id, record.updatedAt) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val type = CareType.valueOf(record.type)
-    Text("${type.label} 기록", style = MaterialTheme.typography.headlineMedium)
+    Text("${petName}의 ${type.label} 기록", style = MaterialTheme.typography.headlineMedium)
     PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Text(
             if (type == CareType.WATER) "음수량" else "기록 값",
@@ -448,7 +473,7 @@ fun CareRecordDetail(
         PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             if (record.photoFile != null) {
                 Text("관찰 사진", style = MaterialTheme.typography.labelLarge)
-                PetAvatar(photoStore, "관찰 사진", record.photoFile, size = 112.dp)
+                ObservationPhoto(photoStore, record.photoFile, "${petName}의 ${type.label} 관찰 사진")
             }
             if (record.photoFile != null && record.note.isNotBlank()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -486,7 +511,7 @@ fun CareRecordDetail(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { if (!deleting) confirmDelete = false },
-            title = { Text("이 기록을 삭제할까요?") },
+            title = { Text("${petName}의 ${type.label} 기록을 삭제할까요?") },
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RectangleShape,
             text = {
@@ -641,7 +666,7 @@ fun CareStatisticsScreen(
                     val change = requireNotNull(latest.weightGrams) - startGrams
                     val crossesYear = first.localDate().year != latest.localDate().year
                     Text(
-                        "시작 ${milliText(startGrams)}kg · 변화 ${formatWeightDifference(change)}",
+                        "기간 첫 측정 ${milliText(startGrams)}kg 대비 ${formatWeightDifference(change)}",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     WeightTrend(weights.entries)
@@ -769,7 +794,7 @@ private fun WeightTrend(weights: List<CareEntity>) {
     val dotColor = MaterialTheme.colorScheme.surface
     val labelStyle = MaterialTheme.typography.labelMedium
     val labelInset = with(LocalDensity.current) { labelStyle.lineHeight.toDp() / 2 }
-    val chartHeight = if (LocalDensity.current.fontScale >= 1.3f) 180.dp else 136.dp
+    val chartHeight = if (LocalDensity.current.fontScale >= 1.3f) 144.dp else 120.dp
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
         verticalAlignment = Alignment.Top) {
         Column(modifier = Modifier.height(chartHeight), verticalArrangement = Arrangement.SpaceBetween) {

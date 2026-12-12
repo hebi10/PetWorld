@@ -7,6 +7,7 @@ import com.haebi.petworld.data.backup.BackupPreview
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -103,6 +104,7 @@ class PetBackupUiStateTest {
 
         assertEquals(BackupStage.Idle, state.stage)
         assertEquals("암호화 백업 파일을 저장했습니다.", state.feedback?.message)
+        assertTrue(requireNotNull(state.lastBackupMillis.first()) > 0)
         assertTrue(password.all { it == '\u0000' })
     }
 

@@ -36,6 +36,7 @@ fun PetAvatar(
     size: Dp = 48.dp,
     previewUri: String? = null,
     shape: Shape = CircleShape,
+    contentScale: ContentScale = ContentScale.Crop,
 ) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(null, photoFile, previewUri) {
@@ -67,7 +68,7 @@ fun PetAvatar(
                 bitmap = bitmap!!.asImageBitmap(),
                 contentDescription = "${name}의 프로필 사진",
                 modifier = Modifier.size(size),
-                contentScale = ContentScale.Crop,
+                contentScale = contentScale,
             )
         } else {
             Icon(

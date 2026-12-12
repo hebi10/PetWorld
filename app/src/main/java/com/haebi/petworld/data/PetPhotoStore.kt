@@ -3,6 +3,7 @@ package com.haebi.petworld.data
 import android.content.Context
 import com.haebi.petworld.data.account.LocalAccountScope
 import com.haebi.petworld.data.account.photoDirectoryName
+import com.haebi.petworld.data.room.PetWorldDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -197,6 +198,20 @@ class PetPhotoStore(
                 pending.delete()
             }
         }
+
+    /** Under PetWorldMutationGate, after committing the edit or deletion. */
+    internal suspend fun deleteUnused(database: PetWorldDatabase, candidates: Collection<String?>) {
+        val retired = candidates.filterNotNull().toMutableSet()
+        if (retired.isEmpty()) return
+        // A restored photo may still belong to a profile or to another pet's record.
+        val retained = try {
+            database.careDao().referencedPhotoNames()
+        } catch (_: android.database.sqlite.SQLiteException) {
+            return // Failed to confirm ownership. Keep the files.
+        }
+        retired.removeAll(retained.toSet())
+        retired.forEach { delete(it) }
+    }
 
     suspend fun delete(name: String?) = withContext(Dispatchers.IO) {
         fileFor(name)?.delete()

@@ -715,3 +715,39 @@ test('FB-07-D2: actual Admin Firestore transaction consumes a challenge only onc
     await deleteApp(app);
   }
 });
+
+test('PW-04: second session resolves the committed photo and verifies its exact bytes', async () => {
+  const first = env.authenticatedContext('alice');
+  const second = env.authenticatedContext('alice');
+  const db = first.firestore();
+  const reader = second.firestore();
+  await syncReady(db);
+  const pet = doc(db, 'users/alice/pets/pet-1');
+  const fileName = 'pet_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg';
+  const objectPath = pathFor('alice', pet.id, fileName);
+  // Synthetic transport fixture. Image decoding is covered in the Android photo tests.
+  const bytes = new Uint8Array([0xff, 0xd8, 0x19, 0x20, 0xff, 0xd9]);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  await assertSucceeds(uploadBytes(ref(first.storage(bucket), objectPath), bytes, {contentType:'image/jpeg'}));
+  const manifest = doc(db, pet.path + '/photoManifests/' + fileName);
+  const batch = writeBatch(db);
+  batch.set(manifest, {fileName, sha256, sizeBytes:bytes.length, width:1, height:1, mimeType:'image/jpeg'});
+  batch.set(pet, {...petDoc(), photoFile:fileName, lastSyncOpId:syncId1});
+  batch.set(doc(db, 'users/alice/syncReceipts/' + syncId1),
+    syncReceipt(syncId1, 'PET', pet.id, pet.id, 'CREATE', -1));
+  await assertSucceeds(batch.commit());
+
+  const remote = (await getDocFromServer(doc(reader, pet.path))).data();
+  deepStrictEqual(remote.photoFile, fileName);
+  const proof = (await getDocFromServer(doc(reader, pet.path + '/photoManifests/' + remote.photoFile))).data();
+  const downloaded = await assertSucceeds(getBytes(ref(second.storage(bucket),
+    pathFor('alice', remote.id, proof.fileName))));
+  deepStrictEqual(downloaded.byteLength, proof.sizeBytes);
+  deepStrictEqual(createHash('sha256').update(Buffer.from(downloaded)).digest('hex'), proof.sha256);
+  deepStrictEqual(new Uint8Array(downloaded), bytes);
+
+  for (const other of [env.unauthenticatedContext(), env.authenticatedContext('bob')]) {
+    await assertFails(getDocFromServer(doc(other.firestore(), manifest.path)));
+    await assertFails(getBytes(ref(other.storage(bucket), objectPath)));
+  }
+});

@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import listing_images as listing
+from sync_ui10h_screenshots import previous_pins
 
 SOURCE = Path(__file__).resolve().parents[3] / 'assets/play-store/ko-KR'
 
@@ -215,5 +216,27 @@ class ListingTests(unittest.TestCase):
         for url in ['/edits/1/tracks/alpha','/edits/1/listings/en-US/phoneScreenshots']:
             with self.assertRaisesRegex(listing.ListingError,'scope'):
                 api.request('POST',url,{},upload=False)
+
+class ScreenshotSourceTest(unittest.TestCase):
+    def setUp(self):
+        self.source = json.loads((SOURCE / "screenshots-manifest.json").read_text(encoding="utf-8"))["source"]
+        self.validator = Path(listing.__file__).read_text(encoding="utf-8")
+
+    def test_real_capture_pins_match_manifest(self):
+        run, commit = previous_pins(self.source, self.validator)
+        self.assertIn(str(listing.CAPTURE_SOURCE_RUN_ID), run)
+        self.assertIn(listing.CAPTURE_SOURCE_COMMIT, commit)
+
+    def test_invalid_source_is_rejected_before_rendering(self):
+        for change in ({"repo": "different/project"}, {"workflow_run": True},
+                       {"workflow_run": self.source["workflow_run"] + 1}, {"commit": "0" * 40}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                previous_pins({**self.source, **change}, self.validator)
+
+    def test_duplicate_pin_is_rejected(self):
+        for line in previous_pins(self.source, self.validator):
+            with self.subTest(line=line), self.assertRaises(RuntimeError):
+                previous_pins(self.source, self.validator + "\n" + line)
+
 
 if __name__ == '__main__': unittest.main()

@@ -51,6 +51,7 @@ internal fun CareEliminationPhotoField(
                 },
                 size = 64.dp,
                 shape = RectangleShape,
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             )
             Column(
                 modifier = Modifier.weight(1f),
