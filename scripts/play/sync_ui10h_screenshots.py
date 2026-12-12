@@ -7,8 +7,6 @@ import json
 from pathlib import Path
 import re
 
-from PIL import Image, ImageDraw, ImageFont
-
 ROOT = Path(__file__).resolve().parents[2]
 CAPTURE_DIR = ROOT / "qa/captures"
 ASSETS = ROOT / "assets/play-store/ko-KR"
@@ -36,6 +34,8 @@ def digest(raw):
 
 
 def typeface(size, bold):
+    from PIL import ImageFont
+
     path = FONT_DIR / ("NotoSansCJK-Bold.ttc" if bold else "NotoSansCJK-Regular.ttc")
     if not path.exists():
         path = FONT_DIR / "NotoSansCJK-Regular.ttc"
@@ -55,6 +55,8 @@ def caption(draw, phrase, ypos, size, bold, color):
 
 
 def compose(input_image, title, subtitle):
+    from PIL import Image, ImageDraw
+
     require(input_image.size == (1080, 2400), "Android capture must be 1080x2400")
     art = Image.new("RGB", (1350, 2400), "#FAFAFA")
     draw = ImageDraw.Draw(art)
@@ -71,7 +73,22 @@ def compose(input_image, title, subtitle):
     return art
 
 
+def previous_pins(source, validator):
+    run = source.get("workflow_run")
+    commit = source.get("commit")
+    require(source.get("repo") == "hebi10/PetWorld" and type(run) is int and run > 0 and
+            isinstance(commit, str) and re.fullmatch("[a-f0-9]{40}", commit), "Invalid previous capture source")
+    old_id = f"CAPTURE_SOURCE_RUN_ID = {run}"
+    old_sha = f"CAPTURE_SOURCE_COMMIT = '{commit}'"
+    for key, expected in (("CAPTURE_SOURCE_RUN_ID", old_id), ("CAPTURE_SOURCE_COMMIT", old_sha)):
+        lines = [line for line in validator.splitlines() if re.match(rf"^{key}\s*=", line)]
+        require(lines == [expected], "Previous source pins differ from the checked-in screenshot inventory")
+    return old_id, old_sha
+
+
 def main():
+    from PIL import Image
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--source-sha", required=True)
     ap.add_argument("--run-id", required=True, type=int)
@@ -88,6 +105,9 @@ def main():
     meta = json.loads(MANIFEST.read_text(encoding="utf-8"))
     require(meta.get("package") == "com.haebi.petworld" and meta.get("locale") == "ko-KR",
             "Wrong application or language")
+    # Verify the existing pins before rendering. A prior mismatch must leave the inventory intact.
+    validator = VALIDATOR.read_text(encoding="utf-8")
+    old_id, old_sha = previous_pins(meta["source"], validator)
     records = meta.get("files", [])
     require(len(records) == 8, "Store inventory must contain eight screenshots")
     for n, row in enumerate(records):
@@ -122,11 +142,6 @@ def main():
     meta["play_upload_status"] = "UI-10-H assets prepared; Play API readback pending"
     MANIFEST.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    validator = VALIDATOR.read_text(encoding="utf-8")
-    old_id = "CAPTURE_SOURCE_RUN_ID = 42780690910"
-    old_sha = "CAPTURE_SOURCE_COMMIT = 'e3871fe00c9f986515daf97a7345d490d185aa34'"
-    require(old_id in validator and old_sha in validator,
-            "Unexpected previous capture allowlist; abort without overwriting")
     validator = validator.replace(old_id, f"CAPTURE_SOURCE_RUN_ID = {args.run_id}")
     validator = validator.replace(old_sha, f"CAPTURE_SOURCE_COMMIT = '{args.source_sha}'")
     VALIDATOR.write_text(validator, encoding="utf-8")
