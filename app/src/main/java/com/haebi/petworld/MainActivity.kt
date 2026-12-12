@@ -1,5 +1,9 @@
 package com.haebi.petworld
 
+import android.content.Intent
+import androidx.compose.runtime.CompositionLocalProvider
+import com.haebi.petworld.update.LocalPlayUpdates
+import com.haebi.petworld.update.PlayUpdates
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -32,8 +36,10 @@ import com.haebi.petworld.ui.screens.PetBackupDialogs
 import com.haebi.petworld.ui.theme.PetWorldTheme
 
 class MainActivity : ComponentActivity() {
+    private lateinit var playUpdates: PlayUpdates
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        playUpdates = PlayUpdates(this, savedInstanceState)
         enableEdgeToEdge()
 
         setContent {
@@ -107,29 +113,31 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     } else {
-                        PetWorldApp(
-                            themeMode = themeMode,
-                            petState = state,
-                            careFeed = care,
-                            photoStore = viewModel.photoStore,
-                            onThemeModeChange = viewModel::setThemeMode,
-                            onSelectPet = viewModel::selectPet,
-                            onSavePet = viewModel::savePet,
-                            onSaveAdoptionChecklist = viewModel::saveAdoptionChecklist,
-                            onArchivedChange = viewModel::setArchived,
-                            onDeletePet = viewModel::deletePet,
-                            onRetry = viewModel::refreshPets,
-                            onSaveCare = viewModel::saveCare,
-                            onDeleteCare = viewModel::deleteCare,
-                            onRetryCare = viewModel::retryCare,
-                            onCareReadScopeChange = viewModel::setCareReadScope,
-                            observeCareHistory = viewModel::observeCareHistory,
-                            restoring = restoring,
-                            backupUi = viewModel.backupUi,
-                            onPickRestore = {
-                                restoreLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
-                            },
-                        )
+                        CompositionLocalProvider(LocalPlayUpdates provides playUpdates) {
+                            PetWorldApp(
+                                themeMode = themeMode,
+                                petState = state,
+                                careFeed = care,
+                                photoStore = viewModel.photoStore,
+                                onThemeModeChange = viewModel::setThemeMode,
+                                onSelectPet = viewModel::selectPet,
+                                onSavePet = viewModel::savePet,
+                                onSaveAdoptionChecklist = viewModel::saveAdoptionChecklist,
+                                onArchivedChange = viewModel::setArchived,
+                                onDeletePet = viewModel::deletePet,
+                                onRetry = viewModel::refreshPets,
+                                onSaveCare = viewModel::saveCare,
+                                onDeleteCare = viewModel::deleteCare,
+                                onRetryCare = viewModel::retryCare,
+                                onCareReadScopeChange = viewModel::setCareReadScope,
+                                observeCareHistory = viewModel::observeCareHistory,
+                                restoring = restoring,
+                                backupUi = viewModel.backupUi,
+                                onPickRestore = {
+                                    restoreLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
+                                },
+                            )
+                        }
                         PetBackupDialogs(state = viewModel.backupUi, launchExport = { exportLauncher.launch(it) })
                     }
                 }
@@ -146,4 +154,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+
+    override fun onResume() {
+        super.onResume()
+        playUpdates.resume()
+    }
+
+    override fun onPause() {
+        playUpdates.pause()
+        super.onPause()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        playUpdates.result(requestCode, resultCode)
+    }
+
+    override fun onDestroy() {
+        playUpdates.close()
+        super.onDestroy()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        playUpdates.save(outState)
+        super.onSaveInstanceState(outState)
+    }
 }
