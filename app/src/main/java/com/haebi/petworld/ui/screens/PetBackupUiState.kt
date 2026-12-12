@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.backup.BackupPreview
 import com.haebi.petworld.data.backup.BackupProblem
 import com.haebi.petworld.data.backup.MissingLocalPhoto
@@ -52,6 +53,8 @@ class PetBackupUiState(
     private val export: suspend (Uri, CharArray) -> Unit = PetWorldBackupExporter(appContext)::exportToUri,
 ) {
     private val context = appContext.applicationContext
+    private val preferences = ThemePreferences(context)
+    internal val lastBackupMillis = preferences.lastBackupMillis
     private var pendingPassword: CharArray? = null
 
     internal var stage: BackupStage by mutableStateOf(BackupStage.Idle)
@@ -98,7 +101,12 @@ class PetBackupUiState(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 export(destination, password)
-                feedback = BackupFeedback("암호화 백업 파일을 저장했습니다.")
+                // Export already succeeded. A timestamp failure must never remove the saved document.
+                val marked = withContext(NonCancellable) {
+                    runCatching { preferences.markBackupCreated() }.isSuccess
+                }
+                feedback = BackupFeedback(if (marked) "암호화 백업 파일을 저장했습니다."
+                    else "백업 파일을 저장했지만 최근 백업 일시는 기록하지 못했습니다.")
             } catch (cancelled: CancellationException) {
                 removeIncompleteExport(destination)
                 throw cancelled

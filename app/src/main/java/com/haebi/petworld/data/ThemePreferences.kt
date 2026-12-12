@@ -2,6 +2,7 @@ package com.haebi.petworld.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.haebi.petworld.data.backup.PetWorldMutationGate
@@ -14,6 +15,13 @@ private val Context.petWorldDataStore by preferencesDataStore(name = "petworld_s
 class ThemePreferences(private val context: Context) {
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val selectedPetKey = stringPreferencesKey("selected_pet_id")
+
+    private val lastBackupKey = longPreferencesKey("last_successful_local_export")
+    val lastBackupMillis = context.petWorldDataStore.data.map { it[lastBackupKey] }
+
+    suspend fun markBackupCreated() {
+        context.petWorldDataStore.edit { it[lastBackupKey] = System.currentTimeMillis() }
+    }
 
     val themeMode = context.petWorldDataStore.data.map { preferences ->
         ThemeMode.fromStoredValue(preferences[themeModeKey])

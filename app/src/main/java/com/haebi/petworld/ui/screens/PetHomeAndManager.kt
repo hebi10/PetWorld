@@ -96,7 +96,19 @@ fun PetHomeScreen(
     val mainContent: @Composable () -> Unit = {
         PetHomeIntro(selected, today, onEdit)
         PetHomeDailySummary(today, todayRecords, latestByType, onQuickAdd, onViewType, onViewRecord)
-        PetAdoptionChecklistCard(selected.id, selected.adoptionChecklist, onSaveChecklist)
+        if (!expandedLayout && petRecords.isNotEmpty()) {
+            PetHomeRecentRecords(petRecords, onViewRecord)
+        }
+        val checklist = selected.adoptionChecklist
+        val completed = checklist.vaccinationHistoryChecked && checklist.firstCheckupBooked &&
+            checklist.clinicPhone.isNotBlank()
+        var expanded by remember(selected.id, completed) { mutableStateOf(!completed) }
+        if (completed) {
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(if (expanded) "입양 체크리스트 접기" else "완료한 입양 체크리스트 보기")
+            }
+        }
+        if (expanded) PetAdoptionChecklistCard(selected.id, checklist, onSaveChecklist)
     }
 
     if (expandedLayout) {
@@ -117,7 +129,7 @@ fun PetHomeScreen(
         }
     } else {
         mainContent()
-        PetHomeRecentRecords(petRecords, onViewRecord)
+        if (petRecords.isEmpty()) PetHomeRecentRecords(petRecords, onViewRecord)
     }
 }
 
@@ -213,7 +225,11 @@ private fun PetHomeDailySummary(
         )
         PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val columns = if (maxWidth < 400.dp || LocalDensity.current.fontScale >= 1.3f) 2 else 3
+                val columns = when {
+                    maxWidth < 280.dp || (maxWidth < 400.dp && LocalDensity.current.fontScale >= 1.3f) -> 1
+                    maxWidth < 400.dp || LocalDensity.current.fontScale >= 1.3f -> 2
+                    else -> 3
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
                     types.chunked(columns).forEach { rowItems ->
                         Row(
@@ -314,9 +330,8 @@ private fun PetHomeRecentRecords(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
         Text("최근 기록", style = MaterialTheme.typography.titleLarge)
-        val recent = records.sortedWith(
-            compareByDescending<CareEntity> { it.occurredAt }.thenByDescending { it.createdAt }
-        ).take(5)
+        // The Room feed is ordered by occurrence and creation, both descending.
+        val recent = records.take(5)
         if (recent.isEmpty()) {
             PetEmptyState(
                 title = "아직 입력한 기록이 없습니다",

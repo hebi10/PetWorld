@@ -110,6 +110,13 @@ fun PetAdoptionChecklistCard(
                     }
                 }
                 val vaccinationDate = savedChecklist.nextVaccinationDate
+                Text(
+                    if (vaccinationDate != null && vaccinationDate.isBefore(LocalDate.now()))
+                        "저장한 접종일이 지났습니다. 다음 일정을 확인해 주세요. 자동 알림은 제공되지 않습니다."
+                    else "접종일은 기록용이며 자동 알림은 제공되지 않습니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
                     if (!savedChecklist.vaccinationHistoryChecked || vaccinationDate == null) {
                         TextButton(onClick = { openDialog(ChecklistDialog.VaccinationHelp) }) {
@@ -118,7 +125,7 @@ fun PetAdoptionChecklistCard(
                     }
                     PetSecondaryButton(
                         label = vaccinationDate?.let { "다음 접종일 ${it.format(checklistDateFormat)}" }
-                            ?: "다음 접종일 선택 (선택)",
+                            ?: "다음 접종일 등록",
                         onClick = { openDialog(ChecklistDialog.VaccinationDate) },
                         enabled = !saving,
                     )

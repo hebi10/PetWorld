@@ -804,4 +804,9 @@ private fun SettingsContent(
             }
         },
     )
+    val version = remember(context) {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        "앱 버전 ${info.versionName} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)})"
+    }
+    Text(version, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

@@ -95,7 +95,7 @@ fun PetHealthScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "변화량 ${formatWeightDifference(difference)}",
+                    "직전 측정 대비 ${formatWeightDifference(difference)}",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }

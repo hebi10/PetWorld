@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ fun PetBackupSection(
     state: PetBackupUiState,
     onPickRestore: () -> Unit,
     onLocatePhoto: (String, String?) -> Unit,
+    canExport: Boolean = true,
 ) {
     val stage = state.stage
     val enabled = stage == BackupStage.Idle
@@ -54,17 +56,22 @@ fun PetBackupSection(
     }
     PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Text("데이터 관리", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "프로필·기록·사진·설정을 암호화해 백업·복원합니다.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        PetPrimaryButton(
-            label = "암호화 백업 생성",
-            modifier = Modifier.fillMaxWidth(),
-            enabled = enabled,
-            onClick = state::startExport,
-        )
+        if (canExport) {
+            val lastBackup by state.lastBackupMillis.collectAsStateWithLifecycle(initialValue = null)
+            Text(
+                lastBackup?.let { millis ->
+                    "최근 백업 생성 · " + BACKUP_DATE.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
+                } ?: "최근 백업 생성 일시가 없습니다.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            PetPrimaryButton(
+                label = "암호화 백업 생성",
+                modifier = Modifier.fillMaxWidth(),
+                enabled = enabled,
+                onClick = state::startExport,
+            )
+        }
         PetSecondaryButton(
             label = "백업 파일 복원",
             modifier = Modifier.fillMaxWidth(),
@@ -72,7 +79,8 @@ fun PetBackupSection(
             onClick = { state.chooseRestoreFile(onPickRestore) },
         )
         Text(
-            "복원하면 현재 프로필·생활 기록·설정을 백업 내용으로 교체합니다. 암호를 잊으면 백업을 열 수 없습니다.",
+            if (canExport) "프로필·생활 기록·사진·설정을 암호화합니다. 복원 시 현재 데이터를 교체하며 암호를 잊으면 파일을 열 수 없습니다."
+            else "기존 PetWorld 백업 파일과 암호가 있으면 기록을 복원할 수 있습니다.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

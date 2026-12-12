@@ -103,7 +103,7 @@ fun PetWelcomeScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        PetBackupSection(backupUi, onPickRestore, onLocatePhoto)
+        PetBackupSection(backupUi, onPickRestore, onLocatePhoto, canExport = archivedCount > 0)
     }
 }
 
