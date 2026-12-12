@@ -1,6 +1,7 @@
 package com.haebi.petworld.sync
 
 import android.content.Context
+import com.haebi.petworld.auth.target
 import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.Source
 import com.haebi.petworld.data.sync.PhotoEvidence
@@ -34,8 +35,7 @@ internal class FirebaseDevPhotoStorage(
     private val app = binding.app
 
     init {
-        check(context.applicationContext.packageName == "com.haebi.petworld.dev")
-        check(app.options.projectId == "petworld-dev")
+        check(app.target(context) != null)
     }
 
     override suspend fun metadata(key: SyncPhotoKey): RemotePhotoMetadata? =

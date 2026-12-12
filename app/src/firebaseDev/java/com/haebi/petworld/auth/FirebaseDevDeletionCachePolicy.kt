@@ -3,7 +3,7 @@ package com.haebi.petworld.auth
 import com.haebi.petworld.data.account.SharedSdkCacheDisposition
 
 /**
- * Default FirebaseDev import/read/sync/photo adapters still use shared persistence
+ * Existing development installations can still use shared persistence
  * unless a reviewed named SDK session is explicitly opened. Source.SERVER avoids serving cached
  * snapshots but does not prove that persisted data and pending SDK work are
  * gone. clearPersistence would also affect unrelated accounts.

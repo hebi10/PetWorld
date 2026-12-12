@@ -103,6 +103,21 @@ after(async () => {
   if (env) await env.cleanup();
 });
 
+test('Firestore: only the server can certify Android sync readiness', async () => {
+  const path = 'serviceStatus/androidSync';
+  const verified = { liveServerQaPassed: true, protocol: 1 };
+  await env.withSecurityRulesDisabled(async ctx => setDoc(doc(ctx.firestore(), path), verified));
+  const user = env.authenticatedContext('alice').firestore();
+  await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), path)));
+  await assertFails(setDoc(doc(user, path), verified));
+  await assertFails(deleteDoc(doc(user, path)));
+  await assertFails(getDoc(doc(user, 'serviceStatus/private')));
+  deepStrictEqual((await assertSucceeds(getDocFromServer(doc(user, path)))).data(), verified);
+  await env.withSecurityRulesDisabled(async ctx =>
+    setDoc(doc(ctx.firestore(), 'accountDeletionLocks/alice'), { blocked: true }));
+  await assertFails(getDocFromServer(doc(user, path)));
+});
+
 test('Firestore: signed-out requests cannot read or create user data', async () => {
   const db = env.unauthenticatedContext().firestore();
   await assertFails(getDoc(doc(db, 'users/alice')));

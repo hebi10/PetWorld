@@ -1,6 +1,11 @@
 package com.haebi.petworld.migration
 
 import android.content.Context
+import com.haebi.petworld.auth.target
+import com.haebi.petworld.sync.FirebaseSyncActivation
+import com.haebi.petworld.sync.deploymentReady
+import com.haebi.petworld.data.account.FirebaseTarget
+import com.haebi.petworld.data.backup.PetWorldRecoveryJournal
 import android.net.Uri
 import androidx.room.withTransaction
 import com.google.android.gms.tasks.Task
@@ -58,7 +63,7 @@ class FirstImportConflict : IllegalStateException(
 )
 
 /**
- * This is explicitly invoked from the development account screen after a fresh preview
+ * This is explicitly invoked from the account screen after a fresh preview
  * and backup confirmation. It is not a background sync and never deletes Guest data.
  */
 class FirebaseDevFirstImportService(private val context: Context) {
@@ -96,10 +101,9 @@ class FirebaseDevFirstImportService(private val context: Context) {
     private val maximumPhotoSize = 5L * 1024L * 1024L
 
     private fun checkedUid(): String {
-        check(context.packageName == "com.haebi.petworld.dev")
-        check(firebase.options.projectId == "petworld-dev")
-        check(!firebase.options.storageBucket.isNullOrBlank()) {
-            "개발 Firebase Storage 설정이 필요합니다."
+        val target = checkNotNull(firebase.target(context))
+        check(firebase.options.storageBucket == target.bucket) {
+            "사진 저장소 설정을 확인할 수 없습니다."
         }
         val user = auth.currentUser
             ?: error("Google 계정으로 먼저 로그인해 주세요.")
@@ -110,6 +114,8 @@ class FirebaseDevFirstImportService(private val context: Context) {
             ?: error("Google 계정 인증을 다시 확인해 주세요.")
         val scope = LocalAccountScope.fromFirebaseUid(uid) as LocalAccountScope.SignedIn
         check(binding.currentUid(scope) == uid &&
+            !FirebaseSyncActivation.requested(context, scope) &&
+            !PetWorldRecoveryJournal(context).hasPending() &&
             !FirebaseDevCloudWork.tracker.isBlocked(scope) &&
             !AccountDeletionJournal(context.applicationContext).blocksCloud(scope)) {
             "계정 삭제 요청 상태를 확인할 때까지 클라우드 보관을 사용할 수 없습니다."
@@ -399,7 +405,9 @@ class FirebaseDevFirstImportService(private val context: Context) {
         sdk(uid) { firestore.runTransaction { transaction ->
             assertSameUser(uid)
             val existing = transaction.get(ref)
-            if (!existing.exists()) {
+            if (existing.exists()) {
+                check(existing.getString("migrationState") in setOf("ready", "pending"))
+            } else {
                 transaction.set(ref, mapOf(
                     "schemaVersion" to 1,
                     "createdAtMs" to System.currentTimeMillis(),
@@ -436,7 +444,8 @@ class FirebaseDevFirstImportService(private val context: Context) {
             assertSameUser(uid)
             val current = transaction.get(ref)
             check(current.exists()) { "이전 상태 문서를 찾을 수 없습니다." }
-            if (current.getString("migrationState") != "ready") {
+            check(current.getString("migrationState") in setOf("ready", "pending"))
+            if (current.getString("migrationState") == "pending") {
                 val revision = current.getLong("revision")
                     ?: error("이전 상태 버전이 없습니다.")
                 transaction.update(ref, mapOf(
@@ -454,6 +463,9 @@ class FirebaseDevFirstImportService(private val context: Context) {
             ?: error("Account cloud work is blocked")
         try {
             assertSameUser(uid)
+            if (firebase.target(context) == FirebaseTarget.PROD) {
+                check(deploymentReady(context, account, binding) { checkedUid() == uid })
+            }
             action(uid)
         } finally {
             permit.close()

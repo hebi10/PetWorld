@@ -1,6 +1,7 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.GoogleServicesPluginConfig
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import groovy.json.JsonSlurper
+import java.security.MessageDigest
 
 plugins {
     alias(libs.plugins.android.application)
@@ -20,6 +21,32 @@ fun firebaseConfigAvailable(config: File, expectedProject: String): Boolean {
     if (project?.get("project_id") != expectedProject) {
         throw GradleException("${config.parentFile.name}/google-services.json must use Firebase project $expectedProject")
     }
+    val release = config.parentFile.name == "release"
+    val pkg = if (release) "com.haebi.petworld" else "com.haebi.petworld.dev"
+    val matches = (data?.get("client") as? List<*>)?.filterIsInstance<Map<*, *>>()?.filter {
+        val info = it["client_info"] as? Map<*, *>
+        (info?.get("android_client_info") as? Map<*, *>)?.get("package_name") == pkg
+    }
+    val client = matches?.singleOrNull() ?: throw GradleException("Ambiguous or missing Android client for $pkg")
+    val number = project?.get("project_number") as? String ?: ""
+    val appId = (client["client_info"] as? Map<*, *>)?.get("mobilesdk_app_id") as? String ?: ""
+    val key = (client["api_key"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.singleOrNull()?.get("current_key") as? String
+    if (!number.matches(Regex("[1-9][0-9]+")) || !appId.matches(Regex("1:$number:android:[0-9a-f]+")) ||
+        key.isNullOrBlank()) throw GradleException("Invalid Android app configuration")
+    val mode = providers.environmentVariable("PETWORLD_FIREBASE_RELEASE_MODE").orNull
+    val fixture = key == "fake-ci-key"
+    if (release && mode != (if (fixture) "fixture" else "production")) {
+        throw GradleException("Explicit Firebase release mode required")
+    }
+    if (release || !fixture) {
+        val oauth = (client["oauth_client"] as? List<*>)?.filterIsInstance<Map<*, *>>()
+            ?.singleOrNull { it["client_type"] == 3 }?.get("client_id") as? String
+        val validWeb = if (fixture) oauth == "release-ci.invalid"
+            else oauth?.matches(Regex("$number-[A-Za-z0-9_-]+[.]apps[.]googleusercontent[.]com")) == true
+        if (project?.get("storage_bucket") != "$expectedProject.firebasestorage.app" || !validWeb) {
+            throw GradleException("Missing or mismatched Firebase Storage bucket or Google OAuth client")
+        }
+    }
     return true
 }
 
@@ -38,6 +65,9 @@ val firebaseDevConfigured = firebaseConfigAvailable(
 val firebaseReleaseConfigured = firebaseConfigAvailable(
     file("src/release/google-services.json"), "petworld-prod-3b5c5",
 )
+if (!firebaseReleaseConfigured && providers.environmentVariable("PETWORLD_FIREBASE_RELEASE_MODE").isPresent) {
+    throw GradleException("Firebase release was requested without its Android configuration")
+}
 if (firebaseDevConfigured || firebaseReleaseConfigured) {
     apply(plugin = "com.google.gms.google-services")
     configure<GoogleServicesPluginConfig> {
@@ -86,6 +116,12 @@ android {
     }
 
     defaultConfig {
+        val rulesDigest = MessageDigest.getInstance("SHA-256").apply {
+            for (rules in listOf("firestore.rules", "storage.rules")) {
+                update(rootProject.file("firebase/$rules").readText().replace("\r\n", "\n").toByteArray())
+            }
+        }.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        buildConfigField("String", "FIREBASE_RULES_DIGEST", "\"$rulesDigest\"")
         applicationId = "com.haebi.petworld"
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -134,7 +170,16 @@ android {
         }
     }
 
+    if (firebaseReleaseConfigured) {
+        sourceSets.getByName("release") {
+            // Only the Android adapters and components are shared. No dev resources, credentials or test fixtures.
+            kotlin.srcDir("src/firebaseDev/java")
+            manifest.srcFile("src/firebaseDev/AndroidManifest.xml")
+        }
+    }
+
     buildFeatures {
+        buildConfig = true
         compose = true
     }
 
@@ -154,19 +199,19 @@ android {
 }
 
 dependencies {
-    if (firebaseDevConfigured) {
-        add("firebaseDevImplementation", platform(libs.firebase.bom))
-        add("firebaseDevImplementation", libs.firebase.auth)
-        add("firebaseDevImplementation", libs.firebase.firestore)
-        add("firebaseDevImplementation", libs.firebase.storage)
-        add("firebaseDevImplementation", libs.credentials)
-        add("firebaseDevImplementation", libs.credentials.play.services.auth)
-        add("firebaseDevImplementation", libs.googleid)
-        add("firebaseDevImplementation", libs.work.runtime)
+    val firebaseVariants = buildList {
+        if (firebaseDevConfigured) add("firebaseDevImplementation")
+        if (firebaseReleaseConfigured) add("releaseImplementation")
     }
-    if (firebaseReleaseConfigured) {
-        add("releaseImplementation", platform(libs.firebase.bom))
-        add("releaseImplementation", libs.firebase.auth)
+    for (variant in firebaseVariants) {
+        add(variant, platform(libs.firebase.bom))
+        add(variant, libs.firebase.auth)
+        add(variant, libs.firebase.firestore)
+        add(variant, libs.firebase.storage)
+        add(variant, libs.credentials)
+        add(variant, libs.credentials.play.services.auth)
+        add(variant, libs.googleid)
+        add(variant, libs.work.runtime)
     }
 
     implementation(libs.activity.compose)

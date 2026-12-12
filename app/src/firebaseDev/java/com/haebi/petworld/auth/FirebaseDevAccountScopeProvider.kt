@@ -8,24 +8,41 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.haebi.petworld.data.account.LocalAccountScope
 import com.haebi.petworld.data.account.LocalAccountScopeResolver
-import com.haebi.petworld.sync.FirebaseDevSyncWork
+import com.haebi.petworld.sync.FirebaseSyncActivation
 
 class FirebaseDevAccountScopeProvider : ContentProvider() {
+    private val authObserver = FirebaseAuth.AuthStateListener { auth ->
+        val app = context?.applicationContext ?: return@AuthStateListener
+        val resolved = auth.currentUser?.uid?.let(LocalAccountScope::fromFirebaseUid)
+            ?: LocalAccountScope.Guest
+        FirebaseSyncActivation.onAccountChanged(app, resolved)
+    }
+    private var observing = false
+
     override fun onCreate(): Boolean {
-        LocalAccountScopeResolver.installFirebaseDev { appContext ->
-            check(appContext.packageName == "com.haebi.petworld.dev") {
-                "Unexpected Firebase account package."
-            }
+        LocalAccountScopeResolver.install(PetWorldAccountActivity::class.java) { appContext ->
             val firebase = FirebaseApp.getApps(appContext)
                 .firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
-                ?: error("Firebase development app is not initialized.")
-            check(firebase.options.projectId == "petworld-dev") {
+                ?: error("Firebase app is not initialized.")
+            check(firebase.target(appContext) != null) {
                 "Unexpected Firebase project."
             }
-            val firebaseUser = FirebaseAuth.getInstance(firebase).currentUser
+            val auth = FirebaseAuth.getInstance(firebase)
+            synchronized(this) {
+                if (!observing) {
+                    auth.addAuthStateListener(authObserver)
+                    observing = true
+                }
+            }
+            val firebaseUser = auth.currentUser
+            check(firebaseUser == null || (!firebaseUser.isAnonymous &&
+                firebaseUser.providerData.any { it.providerId == "google.com" }))
             val resolved = firebaseUser?.uid?.let(LocalAccountScope::fromFirebaseUid)
                 ?: LocalAccountScope.Guest
-            FirebaseDevSyncWork.revokeUnlessAccount(appContext, resolved)
+            FirebaseSyncActivation.onAccountChanged(appContext, resolved)
+            if (resolved is LocalAccountScope.SignedIn) {
+                FirebaseSyncActivation.foreground(appContext, resolved)
+            }
             resolved
         }
         return true

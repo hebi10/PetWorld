@@ -17,6 +17,7 @@ import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.haebi.petworld.sync.FirebaseDevSyncWork
+import com.haebi.petworld.sync.FirebaseSyncActivation
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
@@ -152,7 +153,7 @@ class FirebaseGoogleAuthGateway(
     }
 
     suspend fun signOut(activity: Activity) {
-        FirebaseDevSyncWork.revoke(activity)
+        FirebaseSyncActivation.stop(activity)
         firebaseAuth.signOut()
         runCatching {
             CredentialManager.create(activity).clearCredentialState(ClearCredentialStateRequest())
@@ -160,10 +161,9 @@ class FirebaseGoogleAuthGateway(
     }
 
     private fun webClientId(activity: Activity): String? {
-        if (activity.packageName != "com.haebi.petworld.dev") return null
         val firebase = FirebaseApp.getApps(activity)
             .firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME } ?: return null
-        if (firebase.options.projectId != "petworld-dev") return null
+        if (firebase.target(activity) == null) return null
         val resourceId = activity.resources.getIdentifier(
             "default_web_client_id",
             "string",

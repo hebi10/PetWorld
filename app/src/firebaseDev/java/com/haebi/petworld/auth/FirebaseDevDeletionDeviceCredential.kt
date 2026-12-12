@@ -77,8 +77,7 @@ internal class FirebaseDevDeletionDeviceCredential(private val activity: Compone
     }
 
     fun createAccess(): DeviceDeletionRecoveryAccess {
-        check(activity.packageName == "com.haebi.petworld.dev" &&
-            FirebaseApp.getInstance().options.projectId == "petworld-dev")
+        check(FirebaseApp.getInstance().target(activity) != null)
         return DeviceDeletionRecoveryAccess(
             anchors = DeviceDeletionAnchorStore(activity),
             confirmDeviceCredential = ::confirm,

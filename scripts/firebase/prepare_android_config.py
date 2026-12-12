@@ -1,63 +1,92 @@
-"""Materialize an isolated Android Firebase configuration for CI."""
-
+"""Write only the selected Android client, never a service account or an unrelated app."""
 import argparse
 import base64
 import binascii
 import json
 import os
 from pathlib import Path
+import re
 
 
-def main() -> None:
+def console_client(encoded, project, package, production):
+    raw = json.loads(base64.b64decode(encoded, validate=True))
+    info = raw['project_info']
+    number = info['project_number']
+    bucket = project + '.firebasestorage.app'
+    if (info['project_id'] != project or not re.fullmatch(r'[1-9][0-9]+', number) or
+            info.get('storage_bucket') != bucket):
+        raise ValueError()
+    client, = [c for c in raw['client']
+               if c['client_info']['android_client_info']['package_name'] == package]
+    app_id = client['client_info']['mobilesdk_app_id']
+    if not re.fullmatch(r'1:' + number + r':android:[0-9a-f]+', app_id):
+        raise ValueError()
+    web, = [c['client_id'] for c in client['oauth_client'] if c['client_type'] == 3]
+    key, = [k['current_key'] for k in client['api_key'] if k.get('current_key')]
+    if (not re.fullmatch(number + r'-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com', web)
+            or not isinstance(key, str) or not key.strip() or key == 'fake-ci-key'):
+        raise ValueError()
+    if production and not any(
+        c['client_type'] == 1 and c.get('android_info', {}).get('package_name') == package
+        and re.fullmatch(r'[a-fA-F0-9]{40}', c['android_info'].get('certificate_hash', ''))
+        and re.fullmatch(number + r'-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com', c.get('client_id', ''))
+        for c in client['oauth_client']
+    ):
+        raise ValueError()
+    return {
+        'project_info': {'project_number': number, 'project_id': project, 'storage_bucket': bucket},
+        'client': [{
+            'client_info': {'mobilesdk_app_id': app_id, 'android_client_info': {'package_name': package}},
+            'api_key': [{'current_key': key}],
+            'oauth_client': [{'client_type': 3, 'client_id': web}],
+        }],
+        'configuration_version': '1',
+    }
+
+
+def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("variant", choices=("firebaseDev", "release"))
-    parser.add_argument("--use-console-export", action="store_true")
+    parser.add_argument('variant', choices=('firebaseDev', 'release'))
+    parser.add_argument('--use-console-export', action='store_true')
     args = parser.parse_args()
-    development = args.variant == "firebaseDev"
-    project = "petworld-dev" if development else "petworld-prod-3b5c5"
-    package = "com.haebi.petworld.dev" if development else "com.haebi.petworld"
-    export = os.environ.get("PETWORLD_DEV_GOOGLE_SERVICES_JSON_BASE64", "")
-    if args.use_console_export and not development:
-        parser.error("The development console export can only be used with firebaseDev")
-
-    if args.use_console_export and export:
+    development = args.variant == 'firebaseDev'
+    project = 'petworld-dev' if development else 'petworld-prod-3b5c5'
+    package = 'com.haebi.petworld.dev' if development else 'com.haebi.petworld'
+    if args.use_console_export:
+        name = 'PETWORLD_' + ('DEV' if development else 'PROD') + '_GOOGLE_SERVICES_JSON_BASE64'
         try:
-            config = json.loads(base64.b64decode(export, validate=True))
-            client = next(
-                client for client in config["client"]
-                if client["client_info"]["android_client_info"]["package_name"] == package
-            )
-            valid = config["project_info"]["project_id"] == project and any(
-                oauth.get("client_type") == 3 and oauth.get("client_id")
-                for oauth in client.get("oauth_client", [])
-            )
-        except (binascii.Error, ValueError, KeyError, TypeError, AttributeError, StopIteration):
-            valid = False
-        if not valid:
-            raise SystemExit("Expected a petworld-dev Android config with a Google web OAuth client")
-        source = "console-export"
+            config = console_client(os.environ[name], project, package, not development)
+        except (binascii.Error, ValueError, KeyError, TypeError, AttributeError):
+            raise SystemExit(f'Missing or invalid {args.variant} Android client, bucket or OAuth configuration') from None
+        source = 'console-export'
     else:
         config = {
-            "project_info": {"project_number": "1234567890", "project_id": project},
-            "client": [{
-                "client_info": {
-                    "mobilesdk_app_id": "1:1234567890:android:0000000000000000",
-                    "android_client_info": {"package_name": package},
-                },
-                "api_key": [{"current_key": "fake-ci-key"}],
+            'project_info': {'project_number': '1234567890', 'project_id': project},
+            'client': [{
+                'client_info': {'mobilesdk_app_id': '1:1234567890:android:0000000000000000',
+                                'android_client_info': {'package_name': package}},
+                'api_key': [{'current_key': 'fake-ci-key'}],
             }],
-            "configuration_version": "1",
+            'configuration_version': '1',
         }
-        source = "fixture"
+        if not development:
+            config['project_info']['storage_bucket'] = project + '.firebasestorage.app'
+            config['client'][0]['oauth_client'] = [{'client_type': 3, 'client_id': 'release-ci.invalid'}]
+        source = 'fixture'
 
-    path = Path("app/src") / args.variant / "google-services.json"
+    path = Path('app/src') / args.variant / 'google-services.json'
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(config), encoding="utf-8")
-    if output := os.environ.get("GITHUB_OUTPUT"):
-        with open(output, "a", encoding="utf-8") as stream:
-            stream.write(f"source={source}\n")
-    print(f"Prepared {args.variant} configuration from {source}")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise SystemExit('Firebase configuration already exists. Refusing to overwrite it.') from None
+    with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+        json.dump(config, stream)
+    if output := os.environ.get('GITHUB_OUTPUT'):
+        with open(output, 'a', encoding='utf-8') as stream:
+            stream.write(f'source={source}\n')
+    print(f'Prepared {args.variant} configuration from {source}')
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

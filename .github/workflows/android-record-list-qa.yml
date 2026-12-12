@@ -3,6 +3,8 @@ name: Android Record List UI QA
 on:
   pull_request:
     paths:
+      - 'app/src/main/java/com/haebi/petworld/data/sync/**'
+      - 'app/src/firebaseDev/java/com/haebi/petworld/sync/**'
       - 'app/src/main/java/com/haebi/petworld/ui/screens/CareRecordScreens.kt'
       - 'app/src/androidTest/java/com/haebi/petworld/PetWorldRecordListCaptureTest.kt'
       - '.github/scripts/capture-petworld-records.sh'
@@ -40,7 +42,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Set up Java
         uses: actions/setup-java@v4
         with:

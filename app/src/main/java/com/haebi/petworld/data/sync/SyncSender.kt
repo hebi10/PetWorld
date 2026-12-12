@@ -12,7 +12,7 @@ internal fun interface SyncTransport {
     suspend fun commit(command: SyncCommand): SyncCommitOutcome
 }
 
-/** The future verified-session controller must supply an account/consent/baseline/restore guard. */
+/** The verified-session controller must supply an account/consent/baseline/restore guard. */
 internal fun interface SyncPermission {
     suspend fun permits(account: LocalAccountScope.SignedIn): Boolean
 }

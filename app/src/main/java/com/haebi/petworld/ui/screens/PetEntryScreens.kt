@@ -84,6 +84,8 @@ fun PetWelcomeScreen(
         if (allowGuestBackup && onOpenAccount != null) {
             PetSecondaryButton("Google 계정으로 시작", onClick = onOpenAccount)
             Text("기존 비회원 기록은 자동으로 계정에 복사되지 않습니다.")
+        } else if (onOpenAccount != null) {
+            PetSecondaryButton("계정 및 동기화 관리", onClick = onOpenAccount)
         }
         PetPrimaryButton(
             label = "반려동물 등록",

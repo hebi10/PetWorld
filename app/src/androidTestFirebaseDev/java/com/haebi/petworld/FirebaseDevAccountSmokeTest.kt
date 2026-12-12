@@ -9,6 +9,9 @@ import androidx.test.uiautomator.UiScrollable
 import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
 import com.haebi.petworld.auth.PetWorldAccountActivity
+import com.haebi.petworld.data.account.LocalAccountScopeResolver
+import com.haebi.petworld.sync.FirebaseSyncActivation
+import com.haebi.petworld.sync.FirebaseDevSyncWork
 import com.haebi.petworld.auth.FirebaseDevAccountMemoryCache
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.MemoryCacheSettings
@@ -38,6 +41,19 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class FirebaseDevAccountSmokeTest {
+    @Test
+    fun guestCannotStartASessionOrPersistConsentFromAStaleAccountScreen() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assertEquals(PetWorldAccountActivity::class.java.name,
+            LocalAccountScopeResolver.accountIntent(context)?.component?.className)
+        assertEquals(LocalAccountScope.Guest, LocalAccountScopeResolver.resolve(context))
+        val account = LocalAccountScope.fromFirebaseUid("not-authenticated") as LocalAccountScope.SignedIn
+        assertFalse(FirebaseSyncActivation.activate(context, account, userConfirmed = false))
+        assertFalse(FirebaseSyncActivation.activate(context, account, userConfirmed = true))
+        assertFalse(FirebaseSyncActivation.requested(context, account))
+        assertNull(FirebaseDevSyncWork.gate.activeLease.value)
+    }
+
     @Test
     fun retainedRouteMarkerSurvivesNewJournalInstanceWithoutBlockingOtherAccount() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

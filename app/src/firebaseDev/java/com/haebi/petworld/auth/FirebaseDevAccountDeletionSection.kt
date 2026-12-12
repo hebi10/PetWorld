@@ -29,7 +29,7 @@ import com.haebi.petworld.ui.components.PetStatusLabel
 import com.haebi.petworld.ui.components.PetSurfaceCard
 import com.haebi.petworld.ui.theme.PetSpacing
 
-/** Signed-in FirebaseDev only. No network, sign-out, sync activation or data deletion.
+/** Signed-in accounts only. No network, sign-out, sync activation or data deletion.
  * A real request action will be connected only with a verified endpoint and durable
  * status-ticket/local isolation handling. Acknowledgement here is not submission.
  */

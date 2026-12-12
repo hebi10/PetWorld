@@ -1,6 +1,7 @@
 package com.haebi.petworld.ui
 
 import android.net.Uri
+import com.haebi.petworld.data.account.LocalAccountScopeResolver
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
@@ -142,15 +143,11 @@ fun PetWorldApp(
     guestScope: Boolean = true,
 ) {
     val context = LocalContext.current
-    val onOpenAccount: (() -> Unit)? = if (context.packageName == "com.haebi.petworld.dev") {
+    val accountIntent = remember(context) { LocalAccountScopeResolver.accountIntent(context) }
+    val onOpenAccount: (() -> Unit)? = if (accountIntent != null) {
         {
             try {
-                context.startActivity(
-                    Intent().setClassName(
-                        context.packageName,
-                        "com.haebi.petworld.auth.PetWorldAccountActivity",
-                    )
-                )
+                context.startActivity(accountIntent)
             } catch (_: ActivityNotFoundException) {
                 Toast.makeText(context, "계정 화면을 열 수 없습니다.", Toast.LENGTH_SHORT).show()
             }

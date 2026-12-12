@@ -30,12 +30,11 @@ internal object FirebaseDevAccountMemoryCache {
         isolatedApp: FirebaseApp,
         evidence: AccountCacheTransitionEvidence,
     ): FirebaseFirestore? = runCatching {
-        if (context.applicationContext.packageName != "com.haebi.petworld.dev" ||
-            evidence.decide(account) != AccountCacheTransitionDecision.PREPARE_ISOLATED_MEMORY_CLIENT ||
+        if (evidence.decide(account) != AccountCacheTransitionDecision.PREPARE_ISOLATED_MEMORY_CLIENT ||
             isolatedApp.name != accountMemoryAppName(account)) return null
         val primary = FirebaseApp.getInstance()
-        if (primary.options.projectId != "petworld-dev" ||
-            isolatedApp.options.projectId != "petworld-dev" ||
+        if (primary.target(context) == null ||
+            isolatedApp.target(context) != primary.target(context) ||
             isolatedApp.options.applicationId != primary.options.applicationId ||
             isolatedApp.options.storageBucket != primary.options.storageBucket) return null
 

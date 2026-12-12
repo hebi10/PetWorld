@@ -1,6 +1,7 @@
 package com.haebi.petworld.sync
 
 import android.content.Context
+import com.haebi.petworld.auth.target
 import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.haebi.petworld.data.account.LocalAccountScope
@@ -18,7 +19,7 @@ import com.haebi.petworld.data.migration.FirstImportPayloads
 import kotlinx.coroutines.CancellationException
 
 /**
- * Development-only server transaction. No caller or scheduling registration exists yet.
+ * Each server transaction is bound to the active account and verified client.
  * A verified consent/baseline/restore guard must explicitly permit each account operation.
  */
 internal class FirebaseDevSyncTransport(
@@ -32,8 +33,7 @@ internal class FirebaseDevSyncTransport(
     private val firestore get() = binding.firestore
 
     init {
-        check(context.applicationContext.packageName == "com.haebi.petworld.dev")
-        check(app.options.projectId == "petworld-dev")
+        check(app.target(context) != null)
     }
 
     private fun currentUid(command: SyncCommand): String? {

@@ -21,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.firebase.auth.FirebaseAuth
+import com.haebi.petworld.migration.FirstImportSection
 import com.haebi.petworld.data.account.LocalAccountScope
 import com.haebi.petworld.data.account.CloudWorkKind
 import com.haebi.petworld.auth.FirebaseDevCloudWork
@@ -55,7 +57,7 @@ private sealed interface StatusUiState {
 }
 
 @Composable
-internal fun FirebaseDevSyncStatusSection(account: LocalAccountScope.SignedIn) {
+internal fun FirebaseDevSyncStatusSection(account: LocalAccountScope.SignedIn, auth: FirebaseAuth) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val lease by FirebaseDevSyncWork.gate.activeLease.collectAsStateWithLifecycle()
@@ -66,6 +68,8 @@ internal fun FirebaseDevSyncStatusSection(account: LocalAccountScope.SignedIn) {
     var selected by remember(account) { mutableStateOf<SyncInboundEntry?>(null) }
     var feedback by remember(account) { mutableStateOf<String?>(null) }
     var applying by remember(account) { mutableStateOf(false) }
+    var confirmSync by remember(account) { mutableStateOf(false) }
+    var requested by remember(account) { mutableStateOf(FirebaseSyncActivation.requested(app, account)) }
     val statusFlow = remember(app, account, limit, reload) {
         flow<StatusUiState> {
             if (FirebaseDevSyncWork.account(app) != account) return@flow
@@ -81,9 +85,19 @@ internal fun FirebaseDevSyncStatusSection(account: LocalAccountScope.SignedIn) {
     val ready = (ui as? StatusUiState.Ready)?.value
     PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Text("클라우드 동기화", style = MaterialTheme.typography.titleMedium)
-        if (!authorized) {
-            Text("실서버 검증과 동의가 완료되기 전에는 자동 전송하지 않습니다.",
-                style = MaterialTheme.typography.bodyMedium)
+        Text(when {
+            authorized -> "이 계정의 변경 사항을 자동으로 전송합니다. 앱을 다시 열면 다른 기기의 변경도 확인합니다."
+            requested -> "동기화가 일시 중지됐습니다. 온라인 상태에서 계정과 서버를 다시 확인해 주세요."
+            else -> "동기화를 켜면 이 계정의 기록과 사진을 같은 계정의 다른 기기에서도 확인할 수 있습니다."
+        }, style = MaterialTheme.typography.bodyMedium)
+        if (requested) {
+            PetSecondaryButton("동기화 끄기", enabled = !applying, modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val stopped = FirebaseSyncActivation.stop(app)
+                    requested = FirebaseSyncActivation.requested(app, account)
+                    feedback = if (stopped) "동기화를 껐습니다. 이미 저장된 기록과 사진은 유지됩니다."
+                        else "설정을 저장하지 못했습니다. 다시 확인해 주세요."
+                })
         }
         when (val state = ui) {
             StatusUiState.Loading -> CircularProgressIndicator()
@@ -107,8 +121,13 @@ internal fun FirebaseDevSyncStatusSection(account: LocalAccountScope.SignedIn) {
             }
         }
         PetSecondaryButton("상태 새로고침", onClick = { reload++ }, modifier = Modifier.fillMaxWidth())
-        PetPrimaryButton("동기화 다시 시도", enabled = authorized && !applying,
+        PetPrimaryButton(if (authorized) "지금 동기화" else if (requested) "연결 다시 확인" else "동기화 켜기",
+            enabled = !applying && ready != null,
             onClick = {
+                if (!authorized) {
+                    confirmSync = true
+                    return@PetPrimaryButton
+                }
                 val current = lease
                 feedback = try {
                     if (current != null && FirebaseDevSyncWork.enqueue(app, current))
@@ -120,6 +139,39 @@ internal fun FirebaseDevSyncStatusSection(account: LocalAccountScope.SignedIn) {
             }, modifier = Modifier.fillMaxWidth())
         feedback?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
+    if (confirmSync) {
+        AlertDialog(
+            onDismissRequest = { if (!applying) confirmSync = false },
+            title = { Text("이 계정의 동기화를 켤까요?") },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(PetSpacing.medium)) {
+                    Text("이 계정에서 만든 프로필, 생활 기록, 사진과 삭제 내역을 Firebase에 저장하고 다른 기기의 변경도 가져옵니다.")
+                    Text("비회원 기록은 전송되지 않습니다. 기존 기록을 옮기려면 먼저 ‘기기 기록 최초 보관’을 이용해 주세요.")
+                    Text("이 기기에서 로그아웃하거나 동기화를 끌 때까지 적용됩니다. 이미 전송된 자료는 유지됩니다.")
+                    if (applying) CircularProgressIndicator()
+                }
+            },
+            confirmButton = {
+                PetPrimaryButton("동의하고 켜기", enabled = !applying, onClick = {
+                    applying = true
+                    scope.launch {
+                        try {
+                            val started = FirebaseSyncActivation.activate(app, account, userConfirmed = true)
+                            requested = FirebaseSyncActivation.requested(app, account)
+                            feedback = if (started) "동기화를 켰습니다. 전송 결과는 아래 상태에서 확인하세요."
+                                else "동기화를 시작하지 못했습니다. 네트워크, 서버 준비 상태 또는 진행 중인 이전을 확인하세요."
+                        } finally {
+                            applying = false
+                            confirmSync = false
+                        }
+                    }
+                })
+            },
+            dismissButton = { PetSecondaryButton("취소", enabled = !applying, onClick = { confirmSync = false }) },
+        )
+    }
+    if (!requested && !authorized && !applying) FirstImportSection(auth)
     if (ready != null && ready.reviews.isNotEmpty()) {
         PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Text("충돌 및 변경 검토", style = MaterialTheme.typography.titleMedium)

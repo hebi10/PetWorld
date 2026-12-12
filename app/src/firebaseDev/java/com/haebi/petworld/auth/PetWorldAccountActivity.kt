@@ -30,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
-import com.haebi.petworld.migration.FirstImportSection
 import com.haebi.petworld.data.account.LocalAccountScope
 import com.haebi.petworld.data.account.AccountDeletionJournal
 import com.haebi.petworld.data.account.AccountDeletionStatusView
@@ -51,12 +50,10 @@ class PetWorldAccountActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val verifiedDevProject = packageName == "com.haebi.petworld.dev" &&
-            FirebaseApp.getApps(this).any {
-                it.name == FirebaseApp.DEFAULT_APP_NAME &&
-                    it.options.projectId == "petworld-dev"
-            }
-        val firebaseAuth = if (verifiedDevProject) {
+        val verifiedProject = FirebaseApp.getApps(this).any {
+            it.name == FirebaseApp.DEFAULT_APP_NAME && it.target(this) != null
+        }
+        val firebaseAuth = if (verifiedProject) {
             runCatching { FirebaseAuth.getInstance() }.getOrNull()
         } else {
             null
@@ -133,8 +130,8 @@ class PetWorldAccountActivity : ComponentActivity() {
                 Text("계정 상태", style = MaterialTheme.typography.titleMedium)
                 when {
                     auth == null -> {
-                        Text("개발 Firebase 설정을 확인할 수 없습니다.")
-                        Text("개발 프로젝트와 앱 패키지 설정을 확인해 주세요.")
+                        Text("계정 연결 설정을 확인할 수 없습니다.")
+                        Text("로그인 없이 기기에 기록을 저장할 수 있습니다.")
                     }
                     currentAccount == null -> {
                         Text("로그인하지 않음", style = MaterialTheme.typography.bodyLarge)
@@ -146,7 +143,7 @@ class PetWorldAccountActivity : ComponentActivity() {
                             Text(email, style = MaterialTheme.typography.bodyMedium)
                         }
                         Text(
-                            "로그인 상태가 확인됐습니다. 이 계정의 로컬 기록은 비회원 기록과 분리되어 있습니다. 클라우드 동기화는 아직 시작되지 않았습니다.",
+                            "이 계정의 기록은 비회원 기록과 분리됩니다. 동기화 상태는 아래에서 확인하세요.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -159,8 +156,7 @@ class PetWorldAccountActivity : ComponentActivity() {
                 Text(
                     "비회원과 Google 계정은 이 기기에서 서로 다른 데이터 저장소를 사용합니다. " +
                         "로그인하거나 로그아웃해도 기존 비회원 기록은 보존되며 자동 복사되지 않습니다. " +
-                        "개발 환경에서는 암호화 백업 확인과 직접 승인 후 기존 비회원 기록을 " +
-                        "최초 1회 클라우드에 보관할 수 있습니다. 자동 동기화는 아직 제공하지 않습니다.",
+                        "비회원 기록은 암호화 백업을 확인하고 직접 이전을 승인한 경우에만 복사합니다.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -246,8 +242,7 @@ class PetWorldAccountActivity : ComponentActivity() {
                                 }
                             }
                             if (deletionStatus == AccountDeletionStatusView.None) {
-                                FirebaseDevSyncStatusSection(localScope)
-                                FirstImportSection(auth)
+                                FirebaseDevSyncStatusSection(localScope, auth)
                             } else {
                                 FirebaseDevDeletionStatusCard(deletionStatus, !waiting) { reloadStatus++ }
                             }
@@ -255,7 +250,7 @@ class PetWorldAccountActivity : ComponentActivity() {
                     }
                 }
                 PetSecondaryButton(
-                    label = "실제 Firebase 인증 확인",
+                    label = "로그인 상태 확인",
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !waiting,
                     onClick = {
@@ -268,9 +263,9 @@ class PetWorldAccountActivity : ComponentActivity() {
                                         readyGateway.verifyLiveSession()
                                     }.getOrDefault(false)
                                 ) {
-                                    "Firebase 계정의 인증 토큰을 온라인으로 갱신했습니다. 사용자 정보는 공개하지 않습니다."
+                                    "현재 계정으로 다시 인증했습니다."
                                 } else {
-                                    "온라인 Firebase 인증을 확인하지 못했습니다. 네트워크와 계정 상태를 확인해 주세요."
+                                    "인증 상태를 확인하지 못했습니다. 네트워크와 계정 상태를 확인해 주세요."
                                 }
                             } finally {
                                 waiting = false
@@ -325,8 +320,7 @@ class PetWorldAccountActivity : ComponentActivity() {
             )
             Text(
                 "계정 삭제 안내는 로그인 계정에서 확인할 수 있습니다. 실제 삭제 요청은 서버 검증 후 제공됩니다. " +
-                    "개발 환경의 사용자 승인형 최초 보관 외에는 자동 업로드가 없습니다. " +
-                    "클라우드 자동 동기화는 아직 지원하지 않습니다.",
+                    "로그인만으로 기기 기록이 전송되지는 않습니다.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

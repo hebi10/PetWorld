@@ -1,6 +1,7 @@
 package com.haebi.petworld.sync
 
 import android.content.Context
+import com.haebi.petworld.auth.target
 import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.Query
@@ -17,7 +18,7 @@ import com.haebi.petworld.data.sync.validSyncPathId
 
 /**
  * Explicit, server-only, bounded collection scan. A cursor is valid only for that collection.
- * C2 will coordinate repeated scans and durable continuation; no app/worker calls this yet.
+ * The coordinator checkpoints pages and starts a fresh round after a completed scan.
  */
 internal class FirebaseDevRemoteReader(
     context: Context,
@@ -30,8 +31,7 @@ internal class FirebaseDevRemoteReader(
     private val firestore get() = binding.firestore
 
     init {
-        check(context.applicationContext.packageName == "com.haebi.petworld.dev")
-        check(app.options.projectId == "petworld-dev")
+        check(app.target(context) != null)
     }
 
     private fun uid(account: LocalAccountScope.SignedIn): String? {

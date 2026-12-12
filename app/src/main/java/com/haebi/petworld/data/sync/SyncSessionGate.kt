@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Only a later, verified baseline/consent controller may open a session.
+ * Only the verified baseline and consent controller may open a session.
  * Leases are process-local: queued work from a previous process never authorizes itself.
  */
 internal data class SyncWorkLease(val accountKey: String, val generation: String)

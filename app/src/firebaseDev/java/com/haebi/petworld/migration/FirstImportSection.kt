@@ -132,7 +132,7 @@ fun FirstImportSection(auth: FirebaseAuth) {
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
                 ) {
-                    Text("대상: 현재 로그인한 개발 Firebase 계정")
+                    Text("대상: 현재 로그인한 Google 계정")
                     Text("프로필 ${candidate.petCount}개 · 기록 ${candidate.recordCount}개 · 사진 참조 ${candidate.photoCount}개")
                     Text(
                         "기존 비회원 기록은 그대로 유지합니다. 서버에 이미 있는 항목은 동일한 " +

@@ -32,6 +32,12 @@ service cloud.firestore {
           data.get(key, null) <= maximum);
     }
 
+    // Server-published compatibility status only. No client can certify its own deployment.
+    match /serviceStatus/androidSync {
+      allow get: if request.auth != null && owner(request.auth.uid);
+      allow list, create, update, delete: if false;
+    }
+
     function validUser(data) {
       return data.keys().hasOnly([
           'schemaVersion', 'createdAtMs', 'migrationState', 'revision'

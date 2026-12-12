@@ -1,6 +1,7 @@
 package com.haebi.petworld.sync
 
 import android.content.Context
+import com.haebi.petworld.auth.target
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -38,7 +39,7 @@ private const val KEY_ACCOUNT = "account_key"
 private const val KEY_GENERATION = "generation"
 
 /**
- * Development-only scheduler. No production caller activates the lease or enqueues work.
+ * Scheduler for verified, revocable account sessions.
  * WorkManager's persisted Data is a routing hint, not a persisted consent or authentication grant.
  */
 internal object FirebaseDevSyncWork {
@@ -48,10 +49,9 @@ internal object FirebaseDevSyncWork {
         "petworld-sync-${lease.accountKey}-${lease.generation}"
 
     internal fun account(context: Context): LocalAccountScope.SignedIn? {
-        if (context.applicationContext.packageName != "com.haebi.petworld.dev") return null
         return runCatching {
             val app = FirebaseApp.getInstance()
-            if (app.options.projectId != "petworld-dev") return null
+            if (app.target(context) == null) return null
             val user = FirebaseAuth.getInstance(app).currentUser ?: return null
             if (user.isAnonymous || user.providerData.none { it.providerId == "google.com" }) return null
             LocalAccountScope.fromFirebaseUid(user.uid) as? LocalAccountScope.SignedIn
@@ -62,12 +62,13 @@ internal object FirebaseDevSyncWork {
         gate.permits(lease, account) &&
             account(context) == account &&
             account is LocalAccountScope.SignedIn &&
+            FirebaseSyncActivation.requested(context, account) &&
             FirebaseDevAccountSdkSessions.canUseCloud(context, account) &&
             !FirebaseDevCloudWork.tracker.isBlocked(account) &&
             !AccountDeletionJournal(context.applicationContext).blocksCloud(account) &&
             !PetWorldRecoveryJournal(context.applicationContext).hasPending()
 
-    fun enqueue(context: Context, lease: SyncWorkLease): Boolean {
+    fun enqueue(context: Context, lease: SyncWorkLease, afterMutation: Boolean = false): Boolean {
         val app = context.applicationContext
         val account = account(app) ?: return false
         if (!allowed(app, lease, account)) return false
@@ -76,8 +77,9 @@ internal object FirebaseDevSyncWork {
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
-        // KEEP preserves one outstanding work chain per verified account session.
-        WorkManager.getInstance(app).enqueueUniqueWork(uniqueName(lease), ExistingWorkPolicy.KEEP, request)
+        // A record saved while a previous scan is finishing needs its own subsequent drain.
+        val policy = if (afterMutation) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP
+        WorkManager.getInstance(app).enqueueUniqueWork(uniqueName(lease), policy, request)
         // A logout racing with enqueue is still denied by the worker's lease checks.
         if (!allowed(app, lease, account)) {
             cancel(app, lease)
@@ -131,6 +133,11 @@ class FirebaseDevSyncWorker(
         val permission = SyncPermission { candidate -> candidate == account && allowed() }
         return try {
             if (!allowed()) return Result.success()
+            val binding = FirebaseDevAccountSdkSessions.binding(app)
+            if (!deploymentReady(app, account, binding, ::allowed)) {
+                FirebaseSyncActivation.invalidate(app, lease)
+                return Result.success()
+            }
             val db = PetWorldDatabase.get(app, account)
             val reader = FirebaseDevRemoteReader(app, permission)
             val photos = SyncPhotoTransfer(app, db, account, FirebaseDevPhotoStorage(app, account, permission), permission)
@@ -147,6 +154,7 @@ class FirebaseDevSyncWorker(
             val scan = SyncScanCoordinator(db, account,
                 SyncPageSource { scope, parent, after, limit -> reader.readPage(scope, parent, after, limit) },
                 permission, photos)
+            scan.restartCompletedRound()
             repeat(10) {
                 if (!allowed()) return Result.success()
                 if (scan.step() == ScanStep.COMPLETE) return Result.success()

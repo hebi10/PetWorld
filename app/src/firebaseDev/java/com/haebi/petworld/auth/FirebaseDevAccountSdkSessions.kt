@@ -7,6 +7,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GetTokenResult
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.storage.FirebaseStorage
+import com.haebi.petworld.data.account.FirebaseTarget
 import com.haebi.petworld.data.account.AccountCacheTransitionDecision
 import com.haebi.petworld.data.account.AccountCacheTransitionEvidence
 import com.haebi.petworld.data.account.AccountDeletionJournal
@@ -121,22 +122,31 @@ internal class FirebaseDevIsolatedSdkSession internal constructor(
 }
 
 /**
- * Opt-in dev bootstrap only. Current UI does not construct/authenticate a
- * named app or supply reviewed migration evidence. All default adapters keep
- * their original route until an explicit session is reserved.
+ * Named clients still require independently verified migration evidence.
+ * Release uses the default client with memory-only cache, while existing
+ * development installs preserve their cache until reviewed migration.
  */
 internal object FirebaseDevAccountSdkSessions {
     private val routes = AccountSdkRouteGate()
     private val lock = Any()
     private val sessions = mutableMapOf<LocalAccountScope.SignedIn, FirebaseDevIsolatedSdkSession>()
 
+    // New release installs have no legacy Firestore cache. Room owns the durable offline queue.
+    private val releaseFirestore by lazy {
+        FirebaseFirestore.getInstance().also { client ->
+            client.firestoreSettings = FirebaseDevAccountMemoryCache.settings(client.firestoreSettings)
+        }
+    }
+
     fun binding(context: Context): FirebaseDevSdkBinding {
         val app = FirebaseApp.getInstance()
+        val target = checkNotNull(app.target(context))
         val primaryAuth = FirebaseAuth.getInstance(app)
         val scope = googleUid(primaryAuth)?.let(LocalAccountScope::fromFirebaseUid) as? LocalAccountScope.SignedIn
         val named = synchronized(lock) { scope?.let { sessions[it] } }
         return named?.binding ?: FirebaseDevSdkBinding(app, primaryAuth,
-            { target -> permitsLegacy(context, target) }, primaryAuth)
+            { candidate -> permitsLegacy(context, candidate) }, primaryAuth,
+            if (target == FirebaseTarget.PROD) releaseFirestore else null)
     }
 
     private fun permitsLegacy(context: Context, account: LocalAccountScope.SignedIn): Boolean =
@@ -161,13 +171,12 @@ internal object FirebaseDevAccountSdkSessions {
         evidence: AccountCacheTransitionEvidence,
     ): FirebaseDevIsolatedSdkSession? {
         val appContext = context.applicationContext
-        if (appContext.packageName != "com.haebi.petworld.dev" ||
-            evidence.decide(account) != AccountCacheTransitionDecision.PREPARE_ISOLATED_MEMORY_CLIENT)
+        if (evidence.decide(account) != AccountCacheTransitionDecision.PREPARE_ISOLATED_MEMORY_CLIENT)
             return null
         val primary = FirebaseApp.getInstance()
-        if (primary.options.projectId != "petworld-dev" ||
+        if (primary.target(context) == null ||
             isolatedApp.name != accountMemoryAppName(account) ||
-            isolatedApp.options.projectId != "petworld-dev" ||
+            isolatedApp.target(context) != primary.target(context) ||
             isolatedApp.options != primary.options) return null
         val primaryAuth = FirebaseAuth.getInstance(primary)
         val isolatedAuth = FirebaseAuth.getInstance(isolatedApp)

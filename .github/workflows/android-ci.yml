@@ -53,10 +53,14 @@ jobs:
       - name: Assemble debug
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
+      - name: Reject incomplete or mixed Android Firebase exports
+        run: python3 scripts/firebase/test_android_config.py
+
       - name: Verify isolated development and release Firebase configuration
         run: |
           python3 scripts/firebase/prepare_android_config.py firebaseDev
           python3 scripts/firebase/prepare_android_config.py release
+          export PETWORLD_FIREBASE_RELEASE_MODE=fixture
           ./gradlew :app:assembleDebug :app:assembleFirebaseDev --no-daemon --stacktrace
           RELEASE_TEST_KEYSTORE="$RUNNER_TEMP/petworld-firebase-config-ci.p12"
           trap 'rm -f "$RELEASE_TEST_KEYSTORE"' EXIT
@@ -91,6 +95,25 @@ jobs:
             echo "::error::Firebase configuration crossed build variants."
             exit 1
           fi
+
+          for variant in debug dev release; do
+            case "$variant" in
+              debug) apk="$DEBUG_APK" ;;
+              dev) apk="$DEV_APK" ;;
+              release) apk="$RELEASE_APK" ;;
+            esac
+            manifest="$RUNNER_TEMP/petworld-$variant-manifest.txt"
+            "$AAPT2" dump xmltree "$apk" --file AndroidManifest.xml > "$manifest"
+            if [[ "$variant" == debug ]]; then
+              if grep -Eq 'PetWorldAccountActivity|account-scope|FirebaseInitProvider' "$manifest"; then exit 1; fi
+            else
+              grep -Fq 'android.permission.INTERNET' "$manifest"
+              grep -Fq 'account-scope' "$manifest"
+              grep -Fq 'PetWorldAccountActivity' "$manifest"
+              grep -Fq 'FirebaseInitProvider' "$manifest"
+            fi
+          done
+          grep -Fq 'release-ci.invalid' "$RUNNER_TEMP/petworld-release-resources.txt"
 
           cp app/src/firebaseDev/google-services.json app/src/release/google-services.json
           if ./gradlew :app:help --no-daemon > "$RUNNER_TEMP/petworld-swapped-config.txt" 2>&1; then
