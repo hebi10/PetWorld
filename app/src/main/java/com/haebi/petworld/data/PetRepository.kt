@@ -93,7 +93,7 @@ class PetRepository(
             }
             _profiles.value = snapshot
             _loadStatus.value = PetLoadStatus.Ready
-            if (previous?.photoFile != photo) photos.delete(previous?.photoFile)
+            if (previous?.photoFile != photo) photos.deleteUnused(database, listOf(previous?.photoFile))
             value
         }
     }
@@ -145,8 +145,7 @@ class PetRepository(
                 dao.list().map { it.toDomain() } to files
             }
             _profiles.value = snapshot
-            photos.delete(target.photoFile)
-            attachments.forEach { photos.delete(it) }
+            photos.deleteUnused(database, attachments + target.photoFile)
         }
     }
 }
