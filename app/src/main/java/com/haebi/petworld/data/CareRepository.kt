@@ -70,7 +70,7 @@ class CareRepository(
                 if (freshPhoto != null) photos.delete(freshPhoto)
                 throw error
             }
-            if (previous?.photoFile != result.photoFile) photos.delete(previous?.photoFile)
+            if (previous?.photoFile != result.photoFile) photos.deleteUnused(database, listOf(previous?.photoFile))
             result
         }
     }
@@ -85,7 +85,7 @@ class CareRepository(
                 check(dao.delete(id, petId) == 1) { "삭제할 기록을 찾을 수 없습니다." }
                 found
             }
-            photos.delete(removed.photoFile)
+            photos.deleteUnused(database, listOf(removed.photoFile))
         }
     }
 }

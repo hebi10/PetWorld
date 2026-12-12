@@ -123,6 +123,12 @@ data class CareHistoryIndex(
 
 @Dao
 interface CareDao {
+    @Query(
+        "SELECT photo_file FROM pets WHERE photo_file IS NOT NULL " +
+            "UNION SELECT photo_file FROM care_entries WHERE photo_file IS NOT NULL"
+    )
+    suspend fun referencedPhotoNames(): List<String>
+
     @Query("SELECT COUNT(*) FROM care_entries")
     suspend fun countAll(): Int
 

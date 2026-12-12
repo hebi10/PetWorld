@@ -8,6 +8,7 @@ import com.haebi.petworld.data.BirthMode
 import com.haebi.petworld.data.CareDraft
 import com.haebi.petworld.data.CareRepository
 import com.haebi.petworld.data.CareType
+import com.haebi.petworld.data.PetPhotoStore
 import com.haebi.petworld.data.NeuterStatus
 import com.haebi.petworld.data.PetDraft
 import com.haebi.petworld.data.PetRepository
@@ -87,6 +88,54 @@ class CareRepositoryIntegrationTest {
         assertEquals(0, database.careDao().countForPet("cat-a"))
         assertEquals(1, database.careDao().countForPet("dog-b"))
         assertEquals("기록 없음", summarizeCare(CareType.WATER, care.observeAll().first().filter { it.petId == "cat-a" }))
+    }
+
+    @Test fun identicalRecordsNeverChangeTheOtherPetOrDeleteItsPhoto() = runBlocking {
+        val draft = water("cat-a", "1").copy(type = CareType.ELIMINATION)
+        val cat = care.save(draft)
+        val dog = care.save(draft.copy(petId = "dog-b"))
+        val name = "pet_shared-test.jpg"
+        val file = requireNotNull(PetPhotoStore(context).fileFor(name))
+        val bytes = byteArrayOf(10, 20, 30)
+        file.writeBytes(bytes)
+        try {
+            // Restored data can refer to one archived photo from several rows.
+            val dao = database.careDao()
+            dao.update(cat.copy(photoFile = name))
+            val storedDog = dog.copy(photoFile = name)
+            dao.update(storedDog)
+            assertEquals(listOf(storedDog), care.observePet("dog-b").first())
+            assertEquals(null, care.observeRecord("dog-b", cat.id).first())
+            assertTrue(runCatching { care.delete(cat.id, "dog-b") }.isFailure)
+            care.save(draft.copy(id = cat.id, note = "수정", removePhoto = true))
+            assertTrue(file.isFile && file.readBytes().contentEquals(bytes))
+            care.delete(cat.id, "cat-a")
+            assertEquals(storedDog, dao.find(dog.id))
+            assertTrue(file.isFile)
+            care.delete(dog.id, "dog-b")
+            assertTrue(!file.exists())
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test fun deletingProfileKeepsAnotherPetsAttachmentUntilLastReferenceIsRemoved() = runBlocking {
+        val dao = database.petDao()
+        val name = "pet_shared-profile.jpg"
+        val file = requireNotNull(PetPhotoStore(context).fileFor(name))
+        file.writeBytes(byteArrayOf(4, 5, 6))
+        try {
+            dao.update(requireNotNull(dao.find("cat-a")).copy(photoFile = name))
+            val entry = care.save(water("dog-b", "1").copy(type = CareType.ELIMINATION))
+            database.careDao().update(entry.copy(photoFile = name))
+            PetRepository(context, database).deleteForever("cat-a")
+            assertTrue(file.isFile)
+            assertEquals(name, database.careDao().find(entry.id)?.photoFile)
+            care.delete(entry.id, "dog-b")
+            assertTrue(!file.exists())
+        } finally {
+            file.delete()
+        }
     }
 
     @Test fun scopedFeedAndAggregatedCountsPreserveAllPets() = runBlocking {
