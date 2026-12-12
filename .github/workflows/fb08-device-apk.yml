@@ -74,7 +74,7 @@ jobs:
           # Pin this specifically reviewed, main-synchronized candidate. Updating
           # the pin requires a separate trusted-main review; never accept a
           # different PR head simply because it shares an ancestor.
-          reviewed_sha = 'c6425a5fef992ba057036a7f7dfe9822fc4fdffd'
+          reviewed_sha = 'e94abbad20fe00b9fea0ff1fa76cbd10b67d851f'
           if sha != reviewed_sha:
               refuse('Candidate changed since trusted QA review')
           comparison = github('repos/' + repo + '/compare/' + sha + '...' + current_main)

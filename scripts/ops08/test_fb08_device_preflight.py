@@ -17,7 +17,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/fb08-device-apk.yml"
 BASE = "0271469b6bf5aa92703ac6431cc9ac597b8564ea"
-CANDIDATE = "c6425a5fef992ba057036a7f7dfe9822fc4fdffd"
+CANDIDATE = "e94abbad20fe00b9fea0ff1fa76cbd10b67d851f"
 TRUSTED_MAIN = "f" * 40
 CHANGES = [
     {"filename": ".github/workflows/fb08-device-apk.yml", "status": "modified"},
@@ -100,7 +100,7 @@ class ReviewedPreflight(unittest.TestCase):
             self.run_gate(changes=changes)
 
     def test_pre_activation_candidates_rejected(self):
-        for stale in ("897ce82774e007d2c13ee0c918a5471c685e526a", "ee092a22659aa1450a7d8229011674aad9012a4e"):
+        for stale in ("c6425a5fef992ba057036a7f7dfe9822fc4fdffd", "897ce82774e007d2c13ee0c918a5471c685e526a", "ee092a22659aa1450a7d8229011674aad9012a4e"):
             with self.subTest(candidate=stale), self.assertRaises(SystemExit):
                 self.run_gate(requested=stale)
 
