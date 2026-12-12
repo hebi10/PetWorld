@@ -1,5 +1,8 @@
 package com.haebi.petworld.ui
 
+import com.haebi.petworld.update.PlayUpdateDialog
+import com.haebi.petworld.ui.screens.BackupStage
+
 import android.net.Uri
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -643,6 +646,12 @@ fun PetWorldApp(
                 }
             }
         }
+    }
+
+    PlayUpdateDialog {
+        ready && backupUi.stage == BackupStage.Idle &&
+            tab == PrimaryTab.HOME && !restoring && !showSwitcher && !showManager &&
+            !showEditor && !choosingCareType && careEditorType == null && careDetailId == null
     }
 
     if (restoring) {
