@@ -206,7 +206,7 @@ class PetWorldScreenCaptureTest {
                 mustSee("나비의 체중·건강")
                 mustSee("최근 체중 4.5kg")
                 ensureVisible("이전 체중 4.4kg")
-                ensureVisible("변화량 +0.1kg")
+                ensureVisible("직전 측정 대비 +0.1kg")
                 shot(folder, "S18-health")
                 shot(folder, "UI10E-health-summary")
                 tap("통계")

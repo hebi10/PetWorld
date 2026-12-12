@@ -14,6 +14,18 @@ class CareRecordMetadataTest {
     private val occurred = Instant.parse("2026-11-09T23:30:00Z").toEpochMilli()
     private val created = Instant.parse("2026-11-10T01:00:00Z").toEpochMilli()
 
+    @Test fun dateHeadingsRespectEachRecordZoneAndPageBoundaries() {
+        val entry = CareDraft(
+            petId = "cat", type = CareType.WATER, amount = "120", occurredAt = occurred, timezoneId = "Asia/Seoul",
+        ).toEntity(now = created)
+        val records = List(51) { entry.copy(id = it.toString()) }
+        assertTrue(startsRecordDay(records, 0))
+        assertFalse(startsRecordDay(records, 50))
+        assertTrue(startsRecordDay(records + entry.copy(timezoneId = "UTC"), 51))
+        assertEquals("08:30", entry.historyClock())
+        assertEquals("23:30", entry.copy(timezoneId = "UTC").historyClock())
+    }
+
     @Test fun occurrenceCreationAndUpdateUseRecordsOwnTimeZone() {
         val record = CareDraft(
             petId = "cat",

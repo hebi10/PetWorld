@@ -15,7 +15,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
@@ -230,8 +235,16 @@ fun CareRecordList(
                     )
                 }
             } else {
-                items(page.entries, key = { "care-${it.id}" }) { record ->
-                    CareRecordCompactRow(record = record, onClick = { onView(record.id) })
+                // Keep each heading inside its first row so paging indices and scroll keys stay stable.
+                itemsIndexed(page.entries, key = { _, record -> "care-${record.id}" }) { index, record ->
+                    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                        if (startsRecordDay(page.entries, index)) {
+                            Text(record.localDate().format(historyDay),
+                                modifier = Modifier.semantics { heading() },
+                                style = MaterialTheme.typography.titleSmall)
+                        }
+                        CareRecordCompactRow(record = record, onClick = { onView(record.id) })
+                    }
                 }
                 if (loaded?.request != request) {
                     item(key = "record-loading-more") { CircularProgressIndicator() }
@@ -327,6 +340,15 @@ private fun <T> RecordFilterPicker(
     )
 }
 
+private val historyDay = DateTimeFormatter.ofPattern("yyyy년 M월 d일 (E)", Locale.KOREAN)
+private val historyTime = DateTimeFormatter.ofPattern("HH:mm", Locale.KOREAN)
+
+internal fun CareEntity.historyClock(): String =
+    Instant.ofEpochMilli(occurredAt).atZone(displayRecordZone()).format(historyTime)
+
+internal fun startsRecordDay(entries: List<CareEntity>, index: Int): Boolean =
+    index == 0 || entries[index - 1].localDate() != entries[index].localDate()
+
 @Composable
 private fun CareRecordCompactRow(record: CareEntity, onClick: () -> Unit) {
     val type = CareType.valueOf(record.type)
@@ -352,8 +374,11 @@ private fun CareRecordCompactRow(record: CareEntity, onClick: () -> Unit) {
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
                 Text(type.label, style = MaterialTheme.typography.labelLarge)
+                if (record.photoFile != null) {
+                    Text("사진 첨부", style = MaterialTheme.typography.labelMedium)
+                }
                 Text(
-                    record.displayDateTime(),
+                    record.historyClock(),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -638,7 +663,7 @@ fun CareStatisticsScreen(
                     val change = requireNotNull(latest.weightGrams) - startGrams
                     val crossesYear = first.localDate().year != latest.localDate().year
                     Text(
-                        "시작 ${milliText(startGrams)}kg · 변화 ${formatWeightDifference(change)}",
+                        "기간 첫 측정 ${milliText(startGrams)}kg 대비 ${formatWeightDifference(change)}",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     WeightTrend(weights.entries)
@@ -736,35 +761,69 @@ private fun CareStatisticsSummaryCard(
     }
 }
 
+internal data class WeightChartScale(val bottom: Long, val step: Long) {
+    val top: Long get() = bottom + step * 4
+    val ticks: List<Long> get() = (4 downTo 0).map { bottom + step * it }
+}
+
+/** Five evenly spaced labels; leave headroom without exaggerating tiny weight changes. */
+internal fun weightChartScale(lowest: Long, highest: Long): WeightChartScale {
+    require(lowest in 1L..highest && highest <= 1_000_000_000L)
+    val desired = maxOf(1.0, (highest - lowest) / 2.0, highest * 0.025)
+    val magnitude = 10.0.pow(floor(log10(desired)))
+    val step = (listOf(1.0, 2.0, 5.0, 10.0).first { it * magnitude >= desired } * magnitude)
+        .toLong().coerceAtLeast(1L)
+    val bottom = ((lowest / step - 1L) * step).coerceAtLeast(0L)
+    return WeightChartScale(bottom, step)
+}
+
 @Composable
 private fun WeightTrend(weights: List<CareEntity>) {
     val first = weights.first()
     val last = weights.last()
     val lowest = weights.minOf { it.weightGrams!! }
     val highest = weights.maxOf { it.weightGrams!! }
-    val extent = (highest - lowest).coerceAtLeast(100L).toFloat() * 0.2f
-    val bottom = (lowest.toFloat() - extent).coerceAtLeast(0f)
-    val top = highest.toFloat() + extent
-    val height = (top - bottom).coerceAtLeast(1f)
+    val scale = weightChartScale(lowest, highest)
+    val span = (scale.top - scale.bottom).toDouble()
     val timeSpan = last.occurredAt - first.occurredAt
     val lineColor = MaterialTheme.colorScheme.onSurface
-
-    Canvas(modifier = Modifier.fillMaxWidth().height(120.dp)) {
-        val vertices = weights.mapIndexed { index, record ->
-            val fraction = if (timeSpan > 0L) {
-                ((record.occurredAt - first.occurredAt).toDouble() / timeSpan).toFloat()
-            } else {
-                index.toFloat() / (weights.size - 1)
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val dotColor = MaterialTheme.colorScheme.surface
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val labelInset = with(LocalDensity.current) { labelStyle.lineHeight.toDp() / 2 }
+    val chartHeight = if (LocalDensity.current.fontScale >= 1.3f) 144.dp else 120.dp
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+        verticalAlignment = Alignment.Top) {
+        Column(modifier = Modifier.height(chartHeight), verticalArrangement = Arrangement.SpaceBetween) {
+            scale.ticks.forEach { value ->
+                Text("${milliText(value)}kg", style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            val x = fraction.coerceIn(0f, 1f) * size.width
-            val y = size.height - ((record.weightGrams!!.toFloat() - bottom) / height) * size.height
-            Offset(x, y.coerceIn(0f, size.height))
         }
-        vertices.zipWithNext { from, to ->
-            drawLine(lineColor, from, to, strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-        }
-        vertices.forEach { point ->
-            drawCircle(lineColor, radius = 3.dp.toPx(), center = point)
+        Column(modifier = Modifier.weight(1f)) {
+            Canvas(modifier = Modifier.fillMaxWidth().height(chartHeight)) {
+                val xInset = 5.dp.toPx()
+                val yInset = labelInset.toPx()
+                val plotWidth = (size.width - 2 * xInset).coerceAtLeast(1f)
+                val plotHeight = (size.height - 2 * yInset).coerceAtLeast(1f)
+                repeat(scale.ticks.size) { tick ->
+                    val y = yInset + plotHeight * tick / 4f
+                    drawLine(gridColor, Offset(xInset, y), Offset(xInset + plotWidth, y), strokeWidth = 1.dp.toPx())
+                }
+                drawLine(gridColor, Offset(xInset, yInset), Offset(xInset, yInset + plotHeight), strokeWidth = 1.dp.toPx())
+                val vertices = weights.mapIndexed { index, record ->
+                    val fraction = if (timeSpan > 0L) ((record.occurredAt - first.occurredAt).toDouble() / timeSpan).toFloat()
+                        else index.toFloat() / (weights.size - 1)
+                    Offset(xInset + fraction.coerceIn(0f, 1f) * plotWidth,
+                        yInset + plotHeight * (1 - ((record.weightGrams!! - scale.bottom) / span).toFloat().coerceIn(0f, 1f)))
+                }
+                vertices.zipWithNext { from, to ->
+                    drawLine(lineColor, from, to, strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                }
+                vertices.forEach { point ->
+                    drawCircle(lineColor, radius = 4.dp.toPx(), center = point)
+                    drawCircle(dotColor, radius = 2.3.dp.toPx(), center = point)
+                }
+            }
         }
     }
 }
