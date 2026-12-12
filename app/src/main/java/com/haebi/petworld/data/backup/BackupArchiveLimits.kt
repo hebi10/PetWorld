@@ -8,6 +8,14 @@ import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 
+internal open class BackupProblem(val guidance: String) : IllegalArgumentException(guidance)
+
+internal class MissingLocalPhoto(
+    val petId: String,
+    val recordId: String?,
+    description: String,
+) : BackupProblem("${description}의 사진을 읽을 수 없습니다. 사진을 다시 선택하거나 첨부를 해제한 후 다시 시도해 주세요.")
+
 internal val backupPhotoName = Regex("pet_[a-z0-9-]+\\.jpg")
 
 internal fun backupPhotoReferences(pets: List<PetEntity>, entries: List<CareEntity>): Set<String> =
@@ -29,7 +37,7 @@ internal class BackupArchiveLimits {
     private var fileCount = 0
 
     fun startFile(path: String): FileBudget {
-        require(++fileCount <= 10_000) { "백업 항목이 너무 많습니다." }
+        if (++fileCount > 10_000) throw BackupProblem("백업 항목은 최대 10,000개까지 지원합니다.")
         return FileBudget(if (path == "data.json") 128 * MIB else 50 * MIB)
     }
 
@@ -40,9 +48,8 @@ internal class BackupArchiveLimits {
         fun add(count: Int) {
             bytes += count
             totalBytes += count
-            require(bytes <= limit && totalBytes <= 1_024 * MIB) {
-                "백업 파일이 허용 크기를 초과합니다."
-            }
+            if (bytes > limit) throw BackupProblem("백업 항목 하나가 허용 크기 ${limit / MIB}MiB를 초과합니다.")
+            if (totalBytes > 1_024 * MIB) throw BackupProblem("압축 전 백업 크기가 1GiB를 초과합니다.")
         }
     }
 
@@ -85,5 +92,5 @@ internal fun OutputStream.limitBackupEnvelope(): OutputStream = object : FilterO
 }
 
 private fun checkEnvelopeSize(remaining: Long) {
-    require(remaining >= 0) { "백업 파일이 허용 크기를 초과합니다." }
+    if (remaining < 0) throw BackupProblem("암호화 백업 크기가 1,056MiB를 초과합니다.")
 }

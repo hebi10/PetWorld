@@ -68,7 +68,14 @@ class PetWorldBackupExporter(
                 "올바르지 않은 사진 파일명입니다."
             }
             val file = File(photoDirectory, name)
-            require(file.isFile && file.canRead()) { "참조된 사진을 찾을 수 없습니다: $name" }
+            if (!file.isFile || !file.canRead() || file.length() == 0L) {
+                val owner = pets.firstOrNull { it.photoFile == name }
+                val record = if (owner == null) entries.firstOrNull { it.photoFile == name } else null
+                val pet = owner ?: pets.firstOrNull { it.id == record?.petId }
+                    ?: throw BackupProblem("사진에 연결된 반려동물 정보를 확인해 주세요.")
+                val source = if (record == null) "프로필" else "관찰 기록"
+                throw MissingLocalPhoto(pet.id, record?.id, "${pet.name} $source")
+            }
             name to file
         }
 

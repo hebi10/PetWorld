@@ -63,6 +63,7 @@ fun PetWelcomeScreen(
     onManageArchived: () -> Unit,
     backupUi: PetBackupUiState,
     onPickRestore: () -> Unit,
+    onLocatePhoto: (String, String?) -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -102,7 +103,7 @@ fun PetWelcomeScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        PetBackupSection(backupUi, onPickRestore)
+        PetBackupSection(backupUi, onPickRestore, onLocatePhoto)
     }
 }
 
