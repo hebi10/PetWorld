@@ -218,7 +218,9 @@ private fun RestoreConfirmationDialog(state: PetBackupUiState, stage: BackupStag
     } ?: "생성일 정보 없음 (이전 백업)"
     AlertDialog(
         onDismissRequest = state::dismissDialog,
-        title = { Text("기존 데이터를 교체할까요?") },
+        title = {
+            Text("기존 데이터를 교체할까요?", color = MaterialTheme.colorScheme.error)
+        },
         text = {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp),
@@ -229,10 +231,9 @@ private fun RestoreConfirmationDialog(state: PetBackupUiState, stage: BackupStag
                         color = MaterialTheme.colorScheme.error)
                 }
                 item { Text("현재 기기 · 반려동물 ${preview.currentPetCount}마리 · 생활 기록 ${preview.currentRecordCount}건") }
-                item { Text("확인한 백업", style = MaterialTheme.typography.titleSmall) }
-                item { Text(stage.fileName) }
+                item { Text("백업 파일 · 반려동물 ${preview.petNames.size}마리 · 생활 기록 ${preview.recordCount}건") }
                 item { Text("백업 생성일 · $createdAt") }
-                item { Text("반려동물 ${preview.petNames.size}마리 · 생활 기록 ${preview.recordCount}건") }
+                item { Text(stage.fileName) }
                 items(preview.petNames) { name -> Text(name) }
             }
         },

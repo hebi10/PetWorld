@@ -296,7 +296,7 @@ fun PetWorldApp(
                         PetAvatar(photoStore, current.name, current.photoFile, size = 36.dp)
                         Text(current.name, style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f))
-                        Icon(PetIcons.More, contentDescription = null,
+                        Icon(PetIcons.Expand, contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

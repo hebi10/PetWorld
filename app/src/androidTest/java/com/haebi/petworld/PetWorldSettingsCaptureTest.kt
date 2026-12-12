@@ -100,21 +100,32 @@ class PetWorldSettingsCaptureTest {
         preferences.setThemeMode(mode)
     }
 
-    private fun dismissLauncherAnr() {
-        repeat(3) {
-            val wait = device.wait(Until.findObject(By.text("Wait")), 700)
-            if (wait != null && device.hasObject(By.textContains("Pixel Launcher"))) {
-                wait.click()
-                device.waitForIdle()
-            }
+    private fun dismissLauncherAnr(): Boolean {
+        // The emulator launcher can raise another ANR after the app is already visible.
+        if (!device.hasObject(By.pkg("android").textContains("Pixel Launcher"))) return false
+        val wait = device.findObject(By.pkg("android").text("Wait")) ?: return false
+        try {
+            wait.click()
+            device.waitForIdle()
+        } catch (_: androidx.test.uiautomator.StaleObjectException) {
+            // The launcher dialog closed on its own. Re-read the foreground window.
         }
+        return true
+    }
+
+    private fun failWithScreen(message: String): Nothing {
+        val folder = File(root, "diagnostics").apply { mkdirs() }
+        device.takeScreenshot(File(folder, "failure.png"))
+        device.dumpWindowHierarchy(File(folder, "failure.xml"))
+        error(message)
     }
 
     private fun seen(text: String) {
-        dismissLauncherAnr()
-        checkNotNull(device.wait(Until.findObject(By.textContains(text)), 12_000)) {
-            "UI-04 화면에 해당 문구가 없습니다: $text"
+        repeat(12) {
+            dismissLauncherAnr()
+            if (device.wait(Until.findObject(By.textContains(text)), 1_000) != null) return
         }
+        failWithScreen("UI-04 화면에 해당 문구가 없습니다: $text")
     }
 
     private fun tap(text: String) {
@@ -130,15 +141,20 @@ class PetWorldSettingsCaptureTest {
                     Thread.sleep(200)
                 }
             }
+            if (dismissLauncherAnr()) return@repeat
             device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4,
                 device.displayWidth / 2, device.displayHeight / 4, 16)
         }
-        error("UI-04 버튼 클릭 실패: $text")
+        failWithScreen("UI-04 버튼 클릭 실패: $text")
     }
 
     private fun capture(folder: File, name: String) {
         device.waitForIdle()
         Thread.sleep(350)
+        dismissLauncherAnr()
+        if (device.currentPackageName != context.packageName) {
+            failWithScreen("UI-04 캡처 시 앱이 전면에 없습니다: $name")
+        }
         val file = File(folder, "$name.png")
         check(device.takeScreenshot(file) && file.length() > 10_000) {
             "UI-04 캡처 실패: $name"
