@@ -45,6 +45,7 @@ class PetWorldKeyboardSaveTest {
                         tap("빠른 기록 추가")
                         tap(label)
                         mustSee("나비 · $label 기록")
+                        mustSee("저장 대상 · 나비")
                         mustSee("기록 저장")
                         capture(folder, "$label-keyboard-closed")
 
