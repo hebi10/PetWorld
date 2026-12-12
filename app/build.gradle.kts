@@ -208,6 +208,8 @@ dependencies {
         add(variant, libs.firebase.auth)
         add(variant, libs.firebase.firestore)
         add(variant, libs.firebase.storage)
+        // The Play Services transitive Fragment must support registerForActivityResult.
+        constraints.add(variant, libs.fragment.get())
         add(variant, libs.credentials)
         add(variant, libs.credentials.play.services.auth)
         add(variant, libs.googleid)

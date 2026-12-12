@@ -33,13 +33,16 @@ def export():
 
 
 class AndroidConfigTest(unittest.TestCase):
-    def run_case(self, config=None, variant='release', real=True, previous=None):
+    def run_case(self, config=None, variant='release', real=True, previous=None, signer='a' * 40):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'app/src' / variant / 'google-services.json'
             if previous:
                 path.parent.mkdir(parents=True)
                 path.write_text(previous)
             env = {k: v for k, v in os.environ.items() if 'GOOGLE_SERVICES' not in k and k != 'GITHUB_OUTPUT'}
+            env.pop('PETWORLD_PLAY_APP_SIGNING_SHA1', None)
+            if signer is not None:
+                env['PETWORLD_PLAY_APP_SIGNING_SHA1'] = signer
             if config is not None:
                 env[ENV] = base64.b64encode(json.dumps(config).encode()).decode()
             cmd = [sys.executable, str(SCRIPT), variant]
@@ -62,6 +65,20 @@ class AndroidConfigTest(unittest.TestCase):
         self.assertEqual(PROD, actual['project_info']['project_id'])
         self.assertNotIn('services', actual['client'][0])
         self.assertEqual([3], [o['client_type'] for o in actual['client'][0]['oauth_client']])
+
+    def test_production_requires_expected_play_app_signer(self):
+        for invalid in [None, '', 'a' * 39, 'b' * 40, 'aa::' * 20, 'a' * 64]:
+            with self.subTest(signer=invalid):
+                self.assertIsNone(self.run_case(export(), signer=invalid))
+        self.assertIsNotNone(self.run_case(export(), signer=':'.join(['AA'] * 20)))
+
+    def test_other_registered_signers_do_not_override_play_signer(self):
+        c = export()
+        android = copy.deepcopy(c['client'][0]['oauth_client'][1])
+        android['android_info']['certificate_hash'] = 'b' * 40
+        c['client'][0]['oauth_client'].insert(0, android)
+        self.assertIsNotNone(self.run_case(c))
+        self.assertIsNone(self.run_case(c, signer='c' * 40))
 
     def test_requested_live_export_never_falls_back_to_fixtures(self):
         self.assertIsNone(self.run_case())

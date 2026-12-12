@@ -10,7 +10,7 @@
 
 - CI는 가상 설정과 일회용 서명을 사용한다. 실계정·실서버 확인 증거로 사용하지 않는다.
 - 운영 설정은 승인된 빌드 작업에서만 `PETWORLD_PROD_GOOGLE_SERVICES_JSON_BASE64`로 제공한다. `python3 scripts/firebase/prepare_android_config.py release --use-console-export`로 앱에 필요한 값만 추려서 저장하고 그 빌드에만 `PETWORLD_FIREBASE_RELEASE_MODE=production`을 전달한다. 설정 파일을 로그·아티팩트·Git에 포함하지 않는다. 작업이 끝나면 생성한 구성 파일을 제거한다. 모드를 지정하고 파일을 빠뜨리거나 잘못된 환경을 사용하면 빌드가 중단된다.
-- Play 앱 서명 인증서의 SHA-1이 해당 운영용 Android OAuth 클라이언트에 연결되어 있는지 대조한다. 내보낸 파일에 등록된 인증서가 있다는 사실만으로 실제 Play 인증서 일치 여부를 판단할 수 없다.
+- Play Console의 앱 무결성 화면에서 앱 서명 인증서 SHA-1을 확인해 보호된 빌드 환경의 `PETWORLD_PLAY_APP_SIGNING_SHA1`에 지정한다. 업로드 키와 앱 서명 키는 다를 수 있다. 설정 추출 시 해당 SHA-1과 운영 패키지에 모두 일치하는 Android OAuth 클라이언트가 있어야 한다. 여러 인증서가 등록되어 있어도 같은 조건을 적용한다.
 - 기존 Play 배포 단계는 이 PR에서 변경하지 않는다. 실서비스 승인 및 운영 빌드 입력 연결 전까지 기본 경로는 기존 로컬 앱을 생성한다.
 
 ## 동기화 동의와 전송

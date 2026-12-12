@@ -23,13 +23,18 @@ def console_client(encoded, project, package, production):
         raise ValueError()
     web, = [c['client_id'] for c in client['oauth_client'] if c['client_type'] == 3]
     key, = [k['current_key'] for k in client['api_key'] if k.get('current_key')]
-    if (not re.fullmatch(number + r'-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com', web)
+    if (not re.fullmatch(number + r'-[A-Za-z0-9_-]+[.]apps[.]googleusercontent[.]com', web)
             or not isinstance(key, str) or not key.strip() or key == 'fake-ci-key'):
         raise ValueError()
+    if production:
+        expected = os.environ['PETWORLD_PLAY_APP_SIGNING_SHA1']
+        if not re.fullmatch(r'(?:[0-9a-fA-F]{40}|(?:[0-9a-fA-F]{2}:){19}[0-9a-fA-F]{2})', expected):
+            raise ValueError()
+        expected = expected.replace(':', '').lower()
     if production and not any(
         c['client_type'] == 1 and c.get('android_info', {}).get('package_name') == package
-        and re.fullmatch(r'[a-fA-F0-9]{40}', c['android_info'].get('certificate_hash', ''))
-        and re.fullmatch(number + r'-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com', c.get('client_id', ''))
+        and c['android_info'].get('certificate_hash', '').lower() == expected
+        and re.fullmatch(number + r'-[A-Za-z0-9_-]+[.]apps[.]googleusercontent[.]com', c.get('client_id', ''))
         for c in client['oauth_client']
     ):
         raise ValueError()
@@ -57,7 +62,7 @@ def main():
         try:
             config = console_client(os.environ[name], project, package, not development)
         except (binascii.Error, ValueError, KeyError, TypeError, AttributeError):
-            raise SystemExit(f'Missing or invalid {args.variant} Android client, bucket or OAuth configuration') from None
+            raise SystemExit(f'Missing or invalid {args.variant} Android client, bucket, OAuth or signing configuration') from None
         source = 'console-export'
     else:
         config = {
