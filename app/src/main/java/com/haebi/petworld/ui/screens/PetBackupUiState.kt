@@ -8,6 +8,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.haebi.petworld.data.backup.BackupPreview
+import com.haebi.petworld.data.backup.BackupProblem
+import com.haebi.petworld.data.backup.MissingLocalPhoto
 import com.haebi.petworld.data.backup.PetWorldBackupExporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -30,7 +32,16 @@ internal sealed interface BackupStage {
     data object Restoring : BackupStage
 }
 
-internal data class BackupFeedback(val message: String, val error: Boolean = false)
+internal data class BackupFeedback(
+    val message: String,
+    val error: Boolean = false,
+    val missingPhoto: MissingLocalPhoto? = null,
+)
+
+private fun Exception.backupFeedback(fallback: String): BackupFeedback {
+    val problem = generateSequence<Throwable>(this) { it.cause }.filterIsInstance<BackupProblem>().firstOrNull()
+    return BackupFeedback(problem?.guidance ?: fallback, error = true, missingPhoto = problem as? MissingLocalPhoto)
+}
 
 /** Holds pending picker results and active operations in the Activity ViewModel's memory. */
 class PetBackupUiState(
@@ -91,9 +102,9 @@ class PetBackupUiState(
             } catch (cancelled: CancellationException) {
                 removeIncompleteExport(destination)
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 removeIncompleteExport(destination)
-                feedback = BackupFeedback("백업 파일을 저장하지 못했습니다. 저장 위치를 확인해 주세요.", error = true)
+                feedback = failure.backupFeedback("백업 파일을 저장하지 못했습니다. 저장 위치를 확인해 주세요.")
             } finally {
                 password.fill('\u0000')
                 stage = BackupStage.Idle
@@ -134,8 +145,8 @@ class PetBackupUiState(
             } catch (cancelled: CancellationException) {
                 stage = BackupStage.Idle
                 throw cancelled
-            } catch (_: Exception) {
-                stage = request.copy(error = "백업을 열지 못했습니다. 암호와 파일을 확인해 주세요.")
+            } catch (failure: Exception) {
+                stage = request.copy(error = failure.backupFeedback("백업을 열지 못했습니다. 암호와 파일을 확인해 주세요.").message)
             } finally {
                 if (pendingPassword !== password) password.fill('\u0000')
             }
@@ -153,10 +164,7 @@ class PetBackupUiState(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                feedback = BackupFeedback(
-                    failure.message ?: "백업 복원에 실패했습니다. 현재 데이터를 확인해 주세요.",
-                    error = true,
-                )
+                feedback = failure.backupFeedback("백업 복원에 실패했습니다. 현재 데이터를 확인해 주세요.")
             } finally {
                 password.fill('\u0000')
                 stage = BackupStage.Idle

@@ -226,6 +226,21 @@ fun PetWorldApp(
         showSwitcher = false
     }
 
+    fun locatePhoto(petId: String, recordId: String?) {
+        val pet = petState.profiles.firstOrNull { it.id == petId } ?: return
+        when {
+            pet.isArchived -> showManager = true
+            recordId == null -> openEditor(petId, returnToManager = false)
+            else -> {
+                if (current?.id != petId) onSelectPet(petId)
+                tab = PrimaryTab.RECORDS
+                selectedRange = CareRange.ALL
+                selectedTypeFilter = null
+                careDetailId = recordId
+            }
+        }
+    }
+
     fun returnFromEditor() {
         showEditor = false
         showManager = editorFromManager
@@ -369,6 +384,7 @@ fun PetWorldApp(
                         onBack = { showManager = false },
                     )
                     current == null -> PetWelcomeScreen(
+                        onLocatePhoto = ::locatePhoto,
                         archivedCount = petState.profiles.count { it.isArchived },
                         onStart = { openEditor(null, returnToManager = false) },
                         onManageArchived = { showManager = true },
@@ -541,6 +557,7 @@ fun PetWorldApp(
                                 expandedLayout = expandedUi,
                             )
                             PrimaryTab.MORE -> SettingsContent(
+                                onLocatePhoto = ::locatePhoto,
                                 themeMode = themeMode,
                                 profileCount = petState.profiles.size,
                                 onThemeModeChange = onThemeModeChange,
@@ -667,6 +684,7 @@ private fun FeaturePlaceholder(title: String, description: String) {
 
 @Composable
 private fun SettingsContent(
+    onLocatePhoto: (String, String?) -> Unit,
     themeMode: ThemeMode,
     profileCount: Int,
     onThemeModeChange: (ThemeMode) -> Unit,
@@ -770,7 +788,7 @@ private fun SettingsContent(
             }
         }
     }
-    PetBackupSection(backupUi, onPickRestore)
+    PetBackupSection(backupUi, onPickRestore, onLocatePhoto)
     PetSecondaryButton(
         label = "개인정보처리방침",
         modifier = Modifier.fillMaxWidth(),

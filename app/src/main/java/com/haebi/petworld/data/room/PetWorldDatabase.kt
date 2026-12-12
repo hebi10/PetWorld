@@ -88,6 +88,9 @@ data class CareEntity(
 
 @Dao
 interface PetDao {
+    @Query("SELECT COUNT(*) FROM pets")
+    suspend fun countAll(): Int
+
     @Query("SELECT * FROM pets ORDER BY is_archived ASC, created_at ASC")
     suspend fun list(): List<PetEntity>
 
@@ -120,6 +123,9 @@ data class CareHistoryIndex(
 
 @Dao
 interface CareDao {
+    @Query("SELECT COUNT(*) FROM care_entries")
+    suspend fun countAll(): Int
+
     @Query("SELECT * FROM care_entries ORDER BY occurred_at DESC, created_at DESC")
     fun observeAll(): Flow<List<CareEntity>>
 

@@ -7,6 +7,9 @@ import android.util.JsonToken
 import androidx.room.withTransaction
 import com.haebi.petworld.data.AdoptionChecklist
 import com.haebi.petworld.data.CareType
+import com.haebi.petworld.data.CareValidation
+import com.haebi.petworld.data.toDraft
+import com.haebi.petworld.data.room.toDomain
 import com.haebi.petworld.data.EliminationKind
 import com.haebi.petworld.data.StoolCondition
 import com.haebi.petworld.data.ThemePreferences
@@ -36,6 +39,8 @@ data class BackupPreview internal constructor(
     val petNames: List<String>,
     val recordCount: Int,
     internal val fingerprint: String,
+    val currentPetCount: Int = 0,
+    val currentRecordCount: Int = 0,
 )
 
 /**
@@ -61,7 +66,16 @@ class PetWorldBackupRestorer(
         ?: throw IOException("백업 파일을 열 수 없습니다.")
 
     internal suspend fun previewFromStream(source: InputStream, password: CharArray): BackupPreview =
-        PetWorldMutationGate.mutex.withLock { withVerifiedArchive(source, password) { it.preview } }
+        PetWorldMutationGate.mutex.withLock {
+            withVerifiedArchive(source, password) { archive ->
+                database.withTransaction {
+                    archive.preview.copy(
+                        currentPetCount = database.petDao().countAll(),
+                        currentRecordCount = database.careDao().countAll(),
+                    )
+                }
+            }
+        }
 
     suspend fun restoreFromStream(
         source: InputStream,
@@ -174,13 +188,19 @@ class PetWorldBackupRestorer(
         }
         require(indexed == files.keys.minus("manifest.json")) { "검증되지 않은 백업 항목이 있습니다." }
 
-        val data = readData(files.getValue("data.json"))
+        val data = try {
+            readData(files.getValue("data.json"))
+        } catch (invalid: IllegalArgumentException) {
+            throw BackupProblem("백업에 지원하지 않는 프로필 또는 기록 값이 있습니다. 원본 앱의 기록을 확인해 주세요.")
+        } catch (invalid: java.time.DateTimeException) {
+            throw BackupProblem("백업에 올바르지 않은 날짜가 있습니다. 원본 앱의 기록을 확인해 주세요.")
+        }
         require(data.schemaVersion == schemaVersion) { "백업과 데이터 버전이 일치하지 않습니다." }
         val pets = data.pets
         val entries = data.entries
         val ids = pets.mapTo(mutableSetOf()) { it.id }
         require(ids.size == pets.size && ids.all { it.isNotBlank() }) { "중복된 반려동물 ID입니다." }
-        require(entries.map { it.id }.distinct().size == entries.size) { "중복된 기록 ID입니다." }
+        require(entries.all { it.id.isNotBlank() } && entries.map { it.id }.distinct().size == entries.size) { "중복된 기록 ID입니다." }
         require(entries.all { it.petId in ids }) { "연결되지 않은 돌봄 기록이 있습니다." }
         val settings = data.settings
         val rawTheme = settings.requiredString("themeMode")
@@ -292,16 +312,16 @@ class PetWorldBackupRestorer(
     }
 
     private fun JSONObject.requiredString(key: String): String =
-        getString(key).also { require(!isNull(key)) { "누락된 백업 필드: $key" } }
+        requireNotNull(opt(key) as? String)
 
     private fun JSONObject.nullableString(key: String): String? =
-        if (isNull(key)) null else getString(key)
+        if (isNull(key)) null else requiredString(key)
 
     private fun JSONObject.nullableLong(key: String): Long? =
-        if (isNull(key)) null else getLong(key)
+        if (isNull(key)) null else requireNotNull(opt(key) as? Long)
 
     private fun JSONObject.nullableInt(key: String): Int? =
-        if (isNull(key)) null else getInt(key)
+        nullableLong(key)?.also { require(it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) }?.toInt()
 
     private data class ArchiveData(
         val schemaVersion: Int?,
@@ -316,8 +336,11 @@ class PetWorldBackupRestorer(
         var entries: List<CareEntity>? = null
         var settings: JSONObject? = null
         reader.beginObject()
+        val keys = mutableSetOf<String>()
         while (reader.hasNext()) {
-            when (reader.nextName()) {
+            val key = reader.nextName()
+            require(keys.add(key))
+            when (key) {
                 "schemaVersion" -> version = reader.nextInt()
                 "pets" -> pets = reader.readObjects { toPet() }
                 "careEntries" -> entries = reader.readObjects { toCare() }
@@ -343,18 +366,19 @@ class PetWorldBackupRestorer(
         beginObject()
         while (hasNext()) {
             val name = nextName()
+            require(!fields.has(name))
             when (peek()) {
                 JsonToken.STRING -> fields.put(name, nextString())
                 JsonToken.NUMBER -> {
                     val number = nextString()
-                    fields.put(name, number.toLongOrNull() ?: number.toDouble())
+                    fields.put(name, requireNotNull(number.toLongOrNull()))
                 }
                 JsonToken.BOOLEAN -> fields.put(name, nextBoolean())
                 JsonToken.NULL -> {
                     nextNull()
                     fields.put(name, JSONObject.NULL)
                 }
-                else -> skipValue()
+                else -> throw IllegalArgumentException("잘못된 백업 필드입니다.")
             }
         }
         endObject()
@@ -364,12 +388,12 @@ class PetWorldBackupRestorer(
     private fun JSONObject.toPet(): PetEntity {
         val rawDate = nullableString("nextVaccinationDate")
         val nextDate = rawDate?.let {
-            runCatching { LocalDate.parse(it) }.getOrElse { error("백업에 올바르지 않은 접종 날짜가 있습니다.") }
+            runCatching { LocalDate.parse(it) }.getOrElse { throw IllegalArgumentException("접종 날짜 오류") }
         }
         val checklist = AdoptionChecklist(
-            vaccinationHistoryChecked = has("vaccinationHistoryChecked") && getBoolean("vaccinationHistoryChecked"),
+            vaccinationHistoryChecked = has("vaccinationHistoryChecked") && requireNotNull(opt("vaccinationHistoryChecked") as? Boolean),
             nextVaccinationDate = nextDate,
-            firstCheckupBooked = has("firstCheckupBooked") && getBoolean("firstCheckupBooked"),
+            firstCheckupBooked = has("firstCheckupBooked") && requireNotNull(opt("firstCheckupBooked") as? Boolean),
             clinicName = nullableString("clinicName").orEmpty(),
             clinicPhone = nullableString("clinicPhone").orEmpty(),
         )
@@ -385,7 +409,7 @@ class PetWorldBackupRestorer(
             neuterStatus = requiredString("neuterStatus"),
             notes = requiredString("notes"),
             photoFile = nullableString("photoFile"),
-            isArchived = getBoolean("isArchived"),
+            isArchived = requireNotNull(opt("isArchived") as? Boolean),
             createdAt = getLong("createdAt"),
             updatedAt = getLong("updatedAt"),
             vaccinationHistoryChecked = checklist.vaccinationHistoryChecked,
@@ -393,7 +417,13 @@ class PetWorldBackupRestorer(
             firstCheckupBooked = checklist.firstCheckupBooked,
             clinicName = checklist.clinicName,
             clinicPhone = checklist.clinicPhone,
-        )
+        ).also { pet ->
+            pet.toDomain()
+            require(pet.name.isNotBlank())
+            pet.birthday?.let { LocalDate.parse(it) }
+            require(pet.estimatedAgeYears == null || pet.estimatedAgeYears in 0..100)
+            require(pet.birthday == null || pet.estimatedAgeYears == null)
+        }
     }
 
     private fun JSONObject.toCare(): CareEntity {
@@ -429,6 +459,17 @@ class PetWorldBackupRestorer(
             createdAt = getLong("createdAt"),
             updatedAt = getLong("updatedAt"),
             stoolCondition = stoolCondition,
-        )
+        ).also { record ->
+            // Do not let editor defaults fill in missing required fields from a damaged archive.
+            val draft = record.toDraft()
+            when (draft.type) {
+                CareType.FOOD -> require(record.foodKind != null && record.foodUnit != null)
+                CareType.ELIMINATION -> require(record.eliminationKind != null)
+                CareType.ACTIVITY -> require(record.activityKind != null)
+                CareType.WEIGHT -> require(record.weightInputUnit != null)
+                CareType.WATER -> Unit
+            }
+            require(CareValidation.error(draft, now = record.occurredAt) == null)
+        }
     }
 }
