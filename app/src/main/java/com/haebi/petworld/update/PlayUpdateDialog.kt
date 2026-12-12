@@ -1,6 +1,6 @@
 package com.haebi.petworld.update
 
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -12,6 +12,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.RectangleShape
@@ -64,12 +68,23 @@ internal fun PlayUpdateDialog(canInterrupt: () -> Boolean) {
             label = if (prompt == UpdatePrompt.STORE) "Google Play에서 열기" else "업데이트"
         }
     }
+    val dialogWidth = (LocalConfiguration.current.screenWidthDp * 0.87f).dp.coerceAtMost(380.dp)
     AlertDialog(
         onDismissRequest = { update.dismiss(prompt) },
+        modifier = Modifier.width(dialogWidth),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
         title = {
             Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         },
-        text = { Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge) },
+        text = {
+            Text(
+                message,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    lineBreak = LineBreak.Paragraph.copy(strategy = LineBreak.Strategy.Balanced),
+                ),
+            )
+        },
         confirmButton = {
             PetPrimaryButton(label, { update.perform(prompt, canInterrupt) }, enabled = !update.busy)
         },
