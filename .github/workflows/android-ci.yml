@@ -71,7 +71,7 @@ jobs:
             ANDROID_RELEASE_STORE_PASSWORD=android \
             ANDROID_RELEASE_KEY_ALIAS=firebase-config-ci \
             ANDROID_RELEASE_KEY_PASSWORD=android \
-            ./gradlew :app:assembleRelease --no-daemon --stacktrace
+            ./gradlew :app:lintRelease :app:assembleRelease --no-daemon --stacktrace
 
           AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
           DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
@@ -113,7 +113,11 @@ jobs:
               grep -Fq 'FirebaseInitProvider' "$manifest"
             fi
           done
-          grep -Fq 'release-ci.invalid' "$RUNNER_TEMP/petworld-release-resources.txt"
+          if ! grep -Fq 'string/default_web_client_id' "$RUNNER_TEMP/petworld-release-resources.txt" ||
+             ! grep -Fq 'release-ci.invalid' "$RUNNER_TEMP/petworld-release-resources.txt"; then
+            echo "::error::Google sign-in must resolve the web client by name in the optimized release APK."
+            exit 1
+          fi
 
           cp app/src/firebaseDev/google-services.json app/src/release/google-services.json
           if ./gradlew :app:help --no-daemon > "$RUNNER_TEMP/petworld-swapped-config.txt" 2>&1; then

@@ -175,6 +175,7 @@ android {
             // Only the Android adapters and components are shared. No dev resources, credentials or test fixtures.
             kotlin.srcDir("src/firebaseDev/java")
             manifest.srcFile("src/firebaseDev/AndroidManifest.xml")
+            res.srcDir("src/firebaseRelease/res")
         }
     }
 
