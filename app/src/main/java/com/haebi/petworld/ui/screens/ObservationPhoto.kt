@@ -51,23 +51,23 @@ internal fun ObservationPhoto(store: PetPhotoStore, fileName: String, descriptio
         val image = result?.getOrNull()
         if (image == null) {
             Text(if (result == null) "사진을 불러오는 중입니다." else "사진을 열 수 없습니다. 수정에서 사진을 다시 선택해 주세요.")
-            return@key
-        }
-        var open by remember { mutableStateOf(false) }
-        Image(
-            bitmap = image,
-            contentDescription = description,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxWidth().height(180.dp)
-                .clickable(role = Role.Button, onClickLabel = "사진 크게 보기") { open = true },
-        )
-        if (open) {
-            Dialog(onDismissRequest = { open = false }) {
-                Surface(color = MaterialTheme.colorScheme.surface) {
-                    Column(Modifier.padding(PetSpacing.small)) {
-                        Image(image, description, Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Fit)
-                        TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) {
-                            Text("닫기")
+        } else {
+            var open by remember { mutableStateOf(false) }
+            Image(
+                bitmap = image,
+                contentDescription = description,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth().height(180.dp)
+                    .clickable(role = Role.Button, onClickLabel = "사진 크게 보기") { open = true },
+            )
+            if (open) {
+                Dialog(onDismissRequest = { open = false }) {
+                    Surface(color = MaterialTheme.colorScheme.surface) {
+                        Column(Modifier.padding(PetSpacing.small)) {
+                            Image(image, description, Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Fit)
+                            TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) {
+                                Text("닫기")
+                            }
                         }
                     }
                 }
