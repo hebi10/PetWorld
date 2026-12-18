@@ -120,6 +120,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ needs.source.outputs.sha }}
         run: python3 scripts/play/source.py --assert-current "$SOURCE_SHA"
+      - name: Select local or production Firebase release
+        env:
+          REQUESTED_MODE: ${{ vars.PETWORLD_FIREBASE_RELEASE_MODE }}
+          RELEASE_KIND: ${{ needs.source.outputs.mode }}
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$REQUESTED_MODE" in
+            "") echo "Local-only release selected" ;;
+            production)
+              test "$GITHUB_EVENT_NAME" = workflow_dispatch
+              test "$GITHUB_REF" = refs/heads/main
+              test "$RELEASE_KIND" = build
+              test "$SOURCE_SHA" = "$GITHUB_SHA"
+              test -f scripts/firebase/prepare_android_config.py
+              echo 'PETWORLD_FIREBASE_RELEASE_MODE=production' >> "$GITHUB_ENV"
+              ;;
+            *) echo "::error::Invalid production Firebase release selection"; exit 1 ;;
+          esac
       - name: Provision the existing app release signer without replacement or generation
         env:
           ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
@@ -180,6 +200,12 @@ jobs:
         run: |
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0'
           python3 scripts/play/prepare_bundletool.py "$RUNNER_TEMP/bundletool.jar"
+      - name: Prepare approved production Android settings
+        if: env.PETWORLD_FIREBASE_RELEASE_MODE == 'production'
+        env:
+          PETWORLD_PROD_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.PETWORLD_PROD_GOOGLE_SERVICES_JSON_BASE64 }}
+          PETWORLD_PLAY_APP_SIGNING_SHA1: ${{ vars.PETWORLD_PLAY_APP_SIGNING_SHA1 }}
+        run: python3 scripts/firebase/prepare_android_config.py release --use-console-export
       - name: Build release AAB and APK with the existing release signer
         env:
           ANDROID_VERSION_CODE: ${{ steps.version.outputs.version_code || inputs.version_code || '1' }}
@@ -190,6 +216,11 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon --no-build-cache --no-configuration-cache lintRelease bundleRelease assembleRelease
+      - name: Verify Firebase components in both release artifacts
+        run: python3 scripts/play/verify_firebase_release.py --bundletool "$RUNNER_TEMP/bundletool.jar" --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+      - name: Remove temporary Android settings
+        if: always()
+        run: rm -f -- app/src/release/google-services.json
       - name: Verify AAB and APK match the existing app certificate
         run: |
           python3 scripts/play/preflight.py verify-bundle --bundle app/build/outputs/bundle/release/app-release.aab
