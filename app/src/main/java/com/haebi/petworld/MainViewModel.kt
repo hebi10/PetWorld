@@ -9,6 +9,10 @@ import com.haebi.petworld.data.backup.PetWorldRecoveryJournal
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.haebi.petworld.data.RoutineChange
+import com.haebi.petworld.data.RoutineRepository
+import com.haebi.petworld.data.RoutineState
+import com.haebi.petworld.reminders.CareReminders
 import com.haebi.petworld.data.AdoptionChecklist
 import com.haebi.petworld.data.CareDraft
 import com.haebi.petworld.data.CareHistoryPage
@@ -95,6 +99,25 @@ class MainViewModel(
     private val pets: PetRepository,
     private val care: CareRepository,
 ) : ViewModel() {
+    private val database = PetWorldDatabase.get(appContext)
+    private val routines = RoutineRepository(database)
+    private val routineRetry = MutableStateFlow(0)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    internal val routineState = routineRetry.flatMapLatest {
+        routines.state.catch { emit(RoutineState(failed = true)) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RoutineState())
+
+    internal fun retryRoutines() { routineRetry.value++ }
+    internal val recent = database.routineDao().watchRecent()
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    internal suspend fun changeRoutine(change: RoutineChange): Result<Unit> = resultUnlessCancelled {
+        check(!restoring.value && !recoveryBlocked.value)
+        routines.apply(change)
+        CareReminders.reconcile(appContext)
+    }
+
     val photoStore: PetPhotoStore = pets.photoStore
     private val reloadCare = MutableStateFlow(0L)
     private val readScope = MutableStateFlow<CareReadScope>(CareReadScope.All)
@@ -125,6 +148,8 @@ class MainViewModel(
             PetWorldBackupRestorer(appContext).restoreFromUri(source, password, preview)
             sessionSelection.value = null
             pets.refresh()
+            retryRoutines()
+            CareReminders.reconcile(appContext)
             retryCare()
             Result.success(Unit)
         } catch (cancelled: CancellationException) {
@@ -215,16 +240,21 @@ class MainViewModel(
 
     suspend fun savePet(draft: PetDraft): Result<PetProfile> = resultUnlessCancelled {
         val saved = pets.save(draft)
+        CareReminders.reconcile(appContext)
         if (!saved.isArchived) rememberSelection(saved.id)
         saved
     }
 
     suspend fun saveAdoptionChecklist(id: String, checklist: AdoptionChecklist): Result<Unit> =
-        resultUnlessCancelled { pets.saveAdoptionChecklist(id, checklist) }
+        resultUnlessCancelled {
+            pets.saveAdoptionChecklist(id, checklist)
+            CareReminders.reconcile(appContext)
+        }
 
     suspend fun setArchived(id: String, archived: Boolean): Result<Unit> = resultUnlessCancelled {
         val selectedBefore = sessionSelection.value ?: selectedPet.first()
         pets.setArchived(id, archived)
+        CareReminders.reconcile(appContext)
         if (archived && selectedBefore == id) {
             rememberSelection(pets.profiles.value.firstOrNull { !it.isArchived }?.id)
         }
@@ -234,6 +264,7 @@ class MainViewModel(
     suspend fun deletePet(id: String): Result<Unit> = resultUnlessCancelled {
         val selectedBefore = sessionSelection.value ?: selectedPet.first()
         pets.deleteForever(id)
+        CareReminders.reconcile(appContext)
         if (selectedBefore == id) {
             rememberSelection(pets.profiles.value.firstOrNull { !it.isArchived }?.id)
         }

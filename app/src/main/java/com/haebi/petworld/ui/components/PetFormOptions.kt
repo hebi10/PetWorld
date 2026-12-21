@@ -21,7 +21,7 @@ import com.haebi.petworld.ui.theme.PetSpacing
 internal fun <T> PetFormOptions(
     title: String,
     options: List<T>,
-    selected: T,
+    selected: T?,
     label: (T) -> String,
     enabled: Boolean = true,
     onSelect: (T) -> Unit,
@@ -33,7 +33,7 @@ internal fun <T> PetFormOptions(
                 val columns = if (maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.3f) {
                     minOf(options.size, 2)
                 } else {
-                    options.size
+                    minOf(options.size, 3)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
                     options.chunked(columns).forEach { group ->

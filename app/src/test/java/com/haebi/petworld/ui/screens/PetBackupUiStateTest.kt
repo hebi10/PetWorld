@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,6 +23,60 @@ class PetBackupUiStateTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val source = Uri.parse("file:///chosen.petworld")
     private val preview = BackupPreview(null, listOf("나비"), 3, "test-fingerprint")
+
+    @Test fun exportRequiresMatchingPasswordsOfAtLeastEightCharacters() {
+        assertFalse(exportPasswordReady("", ""))
+        assertFalse(exportPasswordReady("1234567", "1234567"))
+        assertFalse(exportPasswordReady("12345678", "12345679"))
+        assertTrue(exportPasswordReady("12345678", "12345678"))
+    }
+
+    @Test fun draftPasswordsAreClearedWhenLeavingEitherDialog() = runBlocking {
+        val state = PetBackupUiState(
+            context, this,
+            previewRestore = { _, _ -> error("No preview requested") },
+            restore = { _, _, _ -> error("No replacement requested") },
+        )
+        state.startExport()
+        state.passwordInput = "draft-example"
+        state.confirmationInput = state.passwordInput
+        state.dismissDialog()
+        assertTrue(state.passwordInput.isEmpty() && state.confirmationInput.isEmpty())
+        state.chooseRestoreFile {}
+        state.onRestoreFile(source)
+        state.passwordInput = "restore-example"
+        state.dismissDialog()
+        assertTrue(state.passwordInput.isEmpty())
+    }
+
+    @Test fun confirmationCannotRunTwiceWhileRestoreIsInProgress() = runBlocking {
+        var replacements = 0
+        val gate = CompletableDeferred<Unit>()
+        val state = PetBackupUiState(
+            context, this,
+            previewRestore = { _, _ -> Result.success(preview.copy(routineCount = 2)) },
+            restore = { _, _, _ ->
+                replacements++
+                gate.await()
+                Result.success(Unit)
+            },
+        )
+        state.chooseRestoreFile {}
+        state.onRestoreFile(source)
+        state.checkRestore("verify-restore".toCharArray())
+        state.confirmRestore()
+        state.confirmRestore()
+        state.dismissDialog()
+        assertEquals(BackupStage.Restoring, state.stage)
+        assertEquals(1, replacements)
+        gate.complete(Unit)
+        coroutineContext[Job]!!.children.toList().forEach { it.join() }
+        val result = state.stage as BackupStage.Restored
+        assertTrue(result.summary.contains("일정 2건"))
+        assertTrue(result.summary.contains("알림"))
+        state.dismissDialog()
+        assertEquals(BackupStage.Idle, state.stage)
+    }
 
     @Test fun previewWaitsForExplicitConfirmationAndCancelClearsPassword() = runBlocking {
         var restored = 0
@@ -76,6 +131,8 @@ class PetBackupUiStateTest {
         state.confirmRestore()
         coroutineContext[Job]!!.children.toList().forEach { it.join() }
         assertEquals(1, restored)
+        assertTrue(state.stage is BackupStage.Restored)
+        state.dismissDialog()
         assertEquals(BackupStage.Idle, state.stage)
         assertTrue(password.all { it == '\u0000' })
     }

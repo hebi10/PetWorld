@@ -46,6 +46,7 @@ import com.haebi.petworld.data.PetSex
 import com.haebi.petworld.data.PetSpecies
 import com.haebi.petworld.data.PetValidation
 import com.haebi.petworld.data.birthMode
+import com.haebi.petworld.data.speciesOptions
 import com.haebi.petworld.ui.components.PetAvatar
 import com.haebi.petworld.ui.components.PetFormOptions
 import com.haebi.petworld.ui.components.PetPrimaryButton
@@ -60,6 +61,7 @@ import java.time.format.DateTimeFormatter
 fun PetWelcomeScreen(
     archivedCount: Int,
     onStart: () -> Unit,
+    onLater: () -> Unit,
     onManageArchived: () -> Unit,
     backupUi: PetBackupUiState,
     onPickRestore: () -> Unit,
@@ -67,35 +69,31 @@ fun PetWelcomeScreen(
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = PetSpacing.xLarge)
-            .padding(top = 18.dp, bottom = PetSpacing.xLarge),
-        verticalArrangement = Arrangement.spacedBy(PetSpacing.xLarge),
+            .padding(PetSpacing.xLarge),
+        verticalArrangement = Arrangement.spacedBy(PetSpacing.large),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.medium)) {
-            Text("반려동물의 하루를\n함께 기록하세요", style = MaterialTheme.typography.headlineLarge)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = PetSpacing.xLarge),
+            verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
+        ) {
             Text(
-                "식사와 음수, 활동부터 건강 변화까지 반려동물별로 정리하는 개인 기록 공간입니다.",
+                when {
+                    archivedCount > 0 -> "활성 프로필이 없어요"
+                    else -> "첫 반려동물을 등록해 주세요"
+                },
+                style = MaterialTheme.typography.headlineLarge,
+            )
+            Text(
+                when {
+                    archivedCount > 0 -> "보관한 프로필을 다시 꺼내거나 새로 등록해 주세요."
+                    else -> "이름과 종류를 알려주시면 먼저 챙길 일을 제안해 드려요."
+                },
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        PetPrimaryButton(
-            label = "반려동물 등록",
-            onClick = onStart,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-            Text("먼저 반려동물을 등록해 주세요", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "이름과 종만 입력하면 시작할 수 있습니다. 나머지 정보는 나중에 수정할 수 있습니다.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                "프로필은 이 기기에 보관됩니다. 별도 계정이나 로그인은 필요하지 않습니다.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        PetPrimaryButton(label = "반려동물 등록", onClick = onStart, modifier = Modifier.fillMaxWidth())
         if (archivedCount > 0) {
             PetSecondaryButton(
                 label = "보관한 프로필 보기 (${archivedCount})",
@@ -104,6 +102,9 @@ fun PetWelcomeScreen(
             )
         }
         PetBackupSection(backupUi, onPickRestore, onLocatePhoto, canExport = archivedCount > 0)
+        if (archivedCount == 0) TextButton(onClick = onLater) { Text("나중에 하기") }
+        Text("기록은 이 기기에 저장돼요.", style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -112,11 +113,16 @@ fun PetProfileEditor(
     existing: PetProfile?,
     photoStore: PetPhotoStore,
     onSave: suspend (PetDraft) -> Result<PetProfile>,
-    onSaved: () -> Unit,
+    onSaved: (PetProfile) -> Unit,
     onBack: () -> Unit,
 ) {
     var name by rememberSaveable(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
-    var species by rememberSaveable(existing?.id) { mutableStateOf(existing?.species ?: PetSpecies.CAT) }
+    var species by rememberSaveable(existing?.id) { mutableStateOf(existing?.species) }
+    var speciesDetail by rememberSaveable(existing?.id) { mutableStateOf(existing?.speciesDetail.orEmpty()) }
+    var custom by rememberSaveable(existing?.id) {
+        mutableStateOf(speciesDetail.isNotEmpty() && speciesDetail !in speciesOptions[species].orEmpty())
+    }
+    var showMore by rememberSaveable(existing?.id) { mutableStateOf(existing != null) }
     var breed by rememberSaveable(existing?.id) { mutableStateOf(existing?.breed.orEmpty()) }
     var birthMode by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.birthMode() ?: BirthMode.UNKNOWN)
@@ -153,7 +159,8 @@ fun PetProfileEditor(
     val draft = PetDraft(
         id = existing?.id,
         name = name,
-        species = species,
+        species = species ?: PetSpecies.OTHER,
+        speciesDetail = speciesDetail,
         breed = breed,
         birthMode = birthMode,
         birthday = birthday.takeIf { birthMode == BirthMode.EXACT },
@@ -167,7 +174,7 @@ fun PetProfileEditor(
     val nameError = if (nameWasBlurred || attemptedSave) PetValidation.nameError(name) else null
     val isDirty = photoUri != null || removePhoto ||
         name != existing?.name.orEmpty() || breed != existing?.breed.orEmpty() ||
-        species != (existing?.species ?: PetSpecies.CAT) ||
+        species != existing?.species || speciesDetail != existing?.speciesDetail.orEmpty() ||
         birthMode != (existing?.birthMode() ?: BirthMode.UNKNOWN) ||
         (birthMode == BirthMode.EXACT && birthday != existing?.birthday.orEmpty()) ||
         (birthMode == BirthMode.ESTIMATED && ageYears != existing?.estimatedAgeYears?.toString().orEmpty()) ||
@@ -206,33 +213,6 @@ fun PetProfileEditor(
                 TextButton(onClick = ::requestBack, enabled = !isSaving) { Text("닫기") }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PetSpacing.large)) {
-                PetAvatar(
-                    photoStore = photoStore,
-                    name = name.ifBlank { "반려동물" },
-                    photoFile = existing?.photoFile.takeUnless { removePhoto },
-                    previewUri = photoUri,
-                    size = 64.dp,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-                    PetSecondaryButton(
-                        label = "사진 선택",
-                        enabled = !isSaving,
-                        onClick = {
-                            picker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                    )
-                    if (photoUri != null || (existing?.photoFile != null && !removePhoto)) {
-                        TextButton(onClick = {
-                            photoUri = null
-                            removePhoto = true
-                        }, enabled = !isSaving) { Text("사진 제거") }
-                    }
-                }
-            }
-
             OutlinedTextField(
                 value = name, onValueChange = { name = it.take(41) },
                 label = { Text("이름 (필수)") },
@@ -248,65 +228,125 @@ fun PetProfileEditor(
                 enabled = !isSaving,
             )
             PetFormOptions(
-                title = "종류 (필수)", options = PetSpecies.entries,
-                selected = species, label = { it.label }, enabled = !isSaving, onSelect = { species = it },
+                title = "종류 (필수)", options = PetSpecies.entries.filterNot { it == PetSpecies.OTHER } + PetSpecies.OTHER,
+                selected = species, label = { it.label }, enabled = !isSaving, onSelect = {
+                    if (species != it) {
+                        species = it
+                        speciesDetail = ""
+                        custom = false
+                    }
+                },
             )
-            OutlinedTextField(
-                value = breed, onValueChange = { breed = it.take(81) },
-                label = { Text("품종 (선택)") },
-                singleLine = true, enabled = !isSaving,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            PetFormOptions(
-                title = "나이 정보", options = BirthMode.entries,
-                selected = birthMode, label = { it.label }, enabled = !isSaving, onSelect = { birthMode = it },
-            )
-            when (birthMode) {
-                BirthMode.EXACT -> {
-                    PetSecondaryButton(
-                        label = if (birthday.isBlank()) "생일 선택" else "생일: $birthday",
-                        onClick = {
-                            val initial = runCatching { LocalDate.parse(birthday) }
-                                .getOrDefault(LocalDate.now())
-                            DatePickerDialog(
-                                context,
-                                { _, y, m, d ->
-                                    birthday = LocalDate.of(y, m + 1, d)
-                                        .format(DateTimeFormatter.ISO_LOCAL_DATE)
-                                },
-                                initial.year, initial.monthValue - 1, initial.dayOfMonth,
-                            ).apply { datePicker.maxDate = System.currentTimeMillis() }.show()
-                        },
-                        enabled = !isSaving,
-                        modifier = Modifier.fillMaxWidth(),
+            if (species != null && species != PetSpecies.DOG && species != PetSpecies.CAT) {
+                val options = speciesOptions[species].orEmpty()
+                PetFormOptions(
+                    title = "세부 종", options = options + listOf("잘 모르겠어요", "직접 입력"),
+                    selected = if (custom) "직접 입력" else speciesDetail.ifBlank { "잘 모르겠어요" },
+                    label = { it }, enabled = !isSaving,
+                    onSelect = {
+                        custom = it == "직접 입력"
+                        speciesDetail = it.takeIf { name -> name in options }.orEmpty()
+                    },
+                )
+                if (custom) OutlinedTextField(
+                    value = speciesDetail, onValueChange = { speciesDetail = it.take(61) },
+                    label = { Text("세부 종 직접 입력") }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, enabled = !isSaving,
+                )
+            }
+            if (existing != null && (species != existing.species || speciesDetail.trim() != existing.speciesDetail)) {
+                Text("종류를 변경하면 이전 종에서 제안받은 일정과 알림은 일시 정지돼요. 직접 만든 일정과 기록은 유지돼요.",
+                    color = MaterialTheme.colorScheme.error)
+            }
+            TextButton(onClick = { showMore = !showMore }) {
+                Text(if (showMore) "추가 정보 접기" else "사진과 추가 정보 입력 (선택)")
+            }
+            if (showMore) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PetSpacing.large)) {
+                    PetAvatar(
+                        photoStore = photoStore,
+                        name = name.ifBlank { "반려동물" },
+                        photoFile = existing?.photoFile.takeUnless { removePhoto },
+                        previewUri = photoUri,
+                        size = 64.dp,
                     )
+                    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                        PetSecondaryButton(
+                            label = "사진 선택",
+                            enabled = !isSaving,
+                            onClick = {
+                                picker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                        )
+                        if (photoUri != null || (existing?.photoFile != null && !removePhoto)) {
+                            TextButton(onClick = {
+                                photoUri = null
+                                removePhoto = true
+                            }, enabled = !isSaving) { Text("사진 제거") }
+                        }
+                    }
                 }
-                BirthMode.ESTIMATED -> OutlinedTextField(
-                    value = ageYears,
-                    onValueChange = { ageYears = it.filter(Char::isDigit).take(3) },
-                    label = { Text("추정 나이 (세)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+
+                OutlinedTextField(
+                    value = breed, onValueChange = { breed = it.take(81) },
+                    label = { Text("품종 (선택)") },
                     singleLine = true, enabled = !isSaving,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                BirthMode.UNKNOWN -> Unit
+                PetFormOptions(
+                    title = "나이 정보", options = BirthMode.entries,
+                    selected = birthMode, label = { it.label }, enabled = !isSaving, onSelect = { birthMode = it },
+                )
+                when (birthMode) {
+                    BirthMode.EXACT -> {
+                        PetSecondaryButton(
+                            label = if (birthday.isBlank()) "생일 선택" else "생일: $birthday",
+                            onClick = {
+                                val initial = runCatching { LocalDate.parse(birthday) }
+                                    .getOrDefault(LocalDate.now())
+                                DatePickerDialog(
+                                    context,
+                                    { _, y, m, d ->
+                                        birthday = LocalDate.of(y, m + 1, d)
+                                            .format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                    },
+                                    initial.year, initial.monthValue - 1, initial.dayOfMonth,
+                                ).apply { datePicker.maxDate = System.currentTimeMillis() }.show()
+                            },
+                            enabled = !isSaving,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    BirthMode.ESTIMATED -> OutlinedTextField(
+                        value = ageYears,
+                        onValueChange = { ageYears = it.filter(Char::isDigit).take(3) },
+                        label = { Text("추정 나이 (세)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true, enabled = !isSaving,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    BirthMode.UNKNOWN -> Unit
+                }
+                PetFormOptions(
+                    title = "성별", options = PetSex.entries,
+                    selected = sex, label = { it.label }, enabled = !isSaving, onSelect = { sex = it },
+                )
+                if (species in setOf(PetSpecies.CAT, PetSpecies.DOG, PetSpecies.SMALL_MAMMAL) ||
+                    neuter != NeuterStatus.UNKNOWN) PetFormOptions(
+                    title = "중성화 여부", options = NeuterStatus.entries,
+                    selected = neuter, label = { it.label }, enabled = !isSaving, onSelect = { neuter = it },
+                )
+                OutlinedTextField(
+                    value = notes, onValueChange = { notes = it.take(2001) },
+                    label = { Text("주의사항·메모 (선택)") },
+                    minLines = 3, maxLines = 6,
+                    enabled = !isSaving, modifier = Modifier.fillMaxWidth(),
+                )
             }
-            PetFormOptions(
-                title = "성별", options = PetSex.entries,
-                selected = sex, label = { it.label }, enabled = !isSaving, onSelect = { sex = it },
-            )
-            PetFormOptions(
-                title = "중성화 여부", options = NeuterStatus.entries,
-                selected = neuter, label = { it.label }, enabled = !isSaving, onSelect = { neuter = it },
-            )
-            OutlinedTextField(
-                value = notes, onValueChange = { notes = it.take(2001) },
-                label = { Text("주의사항·메모 (선택)") },
-                minLines = 3, maxLines = 6,
-                enabled = !isSaving, modifier = Modifier.fillMaxWidth(),
-            )
             Text(
-                "프로필과 일상 기록은 기기에 저장됩니다. 알림 기능은 아직 제공되지 않습니다.",
+                "프로필과 일상 기록은 기기에 저장됩니다. 일정과 알림은 직접 선택할 수 있어요.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -328,7 +368,11 @@ fun PetProfileEditor(
                 enabled = !isSaving,
                 onClick = {
                     attemptedSave = true
-                    val validation = PetValidation.error(draft)
+                    val validation = PetValidation.error(draft) ?: when {
+                        species == null -> "종류를 선택해 주세요."
+                        custom && speciesDetail.isBlank() -> "세부 종을 입력하거나 ‘잘 모르겠어요’를 선택해 주세요."
+                        else -> null
+                    }
                     if (validation != null) {
                         val invalidName = validation == PetValidation.nameError(name)
                         error = validation.takeUnless { invalidName }
@@ -342,7 +386,7 @@ fun PetProfileEditor(
                             val result = onSave(draft)
                             isSaving = false
                             result.fold(
-                                onSuccess = { onSaved() },
+                                onSuccess = { onSaved(it) },
                                 onFailure = { error = it.message ?: "프로필을 저장하지 못했습니다." },
                             )
                         }

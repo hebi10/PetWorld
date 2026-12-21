@@ -1,6 +1,7 @@
 package com.haebi.petworld.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -78,11 +79,52 @@ class CareModelsTest {
         assertNotNull(CareValidation.error(draft(CareType.WEIGHT, "0"), now))
     }
 
+    @Test fun changingWeightUnitsNeverDropsTheSmallestReadingOrRoundsInvalidInput() {
+        assertEquals("1", convertedWeightInput("0.001", WeightUnit.KG, WeightUnit.G))
+        assertEquals("0.001", convertedWeightInput("1", WeightUnit.G, WeightUnit.KG))
+        assertEquals("4.615", convertedWeightInput("4615", WeightUnit.G, WeightUnit.KG))
+        assertEquals("", convertedWeightInput("", WeightUnit.KG, WeightUnit.G))
+        assertNull(convertedWeightInput("0.0009", WeightUnit.KG, WeightUnit.G))
+        assertNull(convertedWeightInput("1.2", WeightUnit.G, WeightUnit.KG))
+        val small = draft(CareType.WEIGHT, "1").copy(weightUnit = WeightUnit.G).toEntity(now = now)
+        assertEquals("1g", weightText(requireNotNull(small.weightGrams), small.weightUnit()))
+        assertEquals("1g", small.displayValue())
+        assertEquals("0.001kg", weightText(1, WeightUnit.KG))
+    }
+
+    @Test fun missingNumericValuesDoNotBecomeReportedZeroes() {
+        val missing = draft(CareType.WEIGHT).toEntity(now = now).copy(weightGrams = null)
+        val unknownDuration = draft(CareType.ACTIVITY).toEntity(now = now).copy(activityMinutes = null)
+        assertEquals("체중 미측정", missing.displayValue())
+        assertEquals("체중 미측정", summarizeCare(CareType.WEIGHT, listOf(missing)))
+        assertEquals("놀이 시간 미측정", unknownDuration.displayValue())
+        assertEquals("미측정 1건", summarizeCare(CareType.ACTIVITY, listOf(unknownDuration)))
+    }
+
+    @Test fun unknownConsumptionAndConfirmedZeroUseTheServedUnitWithoutInventingIntake() {
+        val meal = draft(CareType.FOOD, "0.5").copy(foodUnit = PortionUnit.ML)
+        assertTrue(isConfirmedNoIntake("0.0"))
+        assertFalse(isConfirmedNoIntake(""))
+        assertFalse(isConfirmedNoIntake("0.001"))
+        val observations = listOf(meal.toEntity(now = now), meal.copy(consumedAmount = "0").toEntity(now = now))
+        assertEquals("제공 1mL · 섭취 0mL (미측정 1건)", summarizeCare(CareType.FOOD, observations))
+    }
+
     @Test fun extraTimeOrInvalidUnitsDoNotWrite() {
         val future = draft(CareType.ACTIVITY, "30").copy(occurredAt = now + 400_000L)
         assertNotNull(CareValidation.error(future, now))
         assertNull(CareValidation.error(draft(CareType.ACTIVITY, "30"), now))
         assertNotNull(CareValidation.error(draft(CareType.ELIMINATION, "0"), now))
+    }
+
+    @Test fun oversizedPastedQuantitiesCannotBecomeValidByDroppingTheLastDigit() {
+        assertNotNull(CareValidation.error(draft(CareType.ELIMINATION, careNumberInput("1001")), now))
+        assertNotNull(CareValidation.error(draft(CareType.ACTIVITY, careNumberInput("14401")), now))
+        val extraDigits = careNumberInput("1.0000000000000000000000001")
+        assertNotNull(CareValidation.error(draft(CareType.WEIGHT, extraDigits), now))
+        assertNotNull(CareValidation.error(draft(CareType.FOOD).copy(consumedAmount = extraDigits), now))
+        assertNotNull(CareValidation.error(draft(CareType.WATER, ""), now))
+        assertEquals("0.001", careNumberInput("0.001"))
     }
 
 

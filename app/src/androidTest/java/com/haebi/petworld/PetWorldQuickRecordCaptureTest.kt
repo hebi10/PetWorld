@@ -38,6 +38,7 @@ class PetWorldQuickRecordCaptureTest {
                 val folder = File(root, mode.name.lowercase()).apply { mkdirs() }
                 ActivityScenario.launch(MainActivity::class.java).use {
                     seen("나비의 하루")
+                    verifyChosenRoutine(File(root, "care-${mode.name.lowercase()}").apply { mkdirs() })
                     tap("빠른 기록 추가")
                     seen("나비의 기록 추가")
                     listOf("식사", "음수", "배변", "활동", "체중").forEach(::seen)
@@ -77,6 +78,52 @@ class PetWorldQuickRecordCaptureTest {
                 preferences.setThemeMode(ThemeMode.SYSTEM)
             }
         }
+    }
+
+    private fun verifyChosenRoutine(folder: File) {
+        // No notification opt-in. The emulator exercises the real Room and Compose flow.
+        tap("일정 관리")
+        seen("일정과 알림")
+        tap("돌봄 제안 보기")
+        seen("화장실 상태 확인")
+        capture(folder, "suggestions")
+        tap("화장실 상태 확인")
+        tap("1개 일정 설정하기")
+        seen("일정 만들기")
+        tap("매일")
+        capture(folder, "editor")
+        runBlocking { assertTrue(database.routineDao().routines().isEmpty()) }
+        tap("일정 저장")
+        seen("일정과 알림")
+        seen("알림 끔")
+        runBlocking {
+            val row = database.routineDao().routines().single()
+            assertEquals(petId, row.petId)
+            assertEquals(127, row.weekdays)
+            assertTrue(!row.notify && !row.confirmed)
+            // Keep the fixture on the current day even for tests that run just before midnight.
+            if (row.startDate != java.time.LocalDate.now().toString()) {
+                database.routineDao().putRoutine(row.copy(startDate = java.time.LocalDate.now().toString()))
+            }
+        }
+        tap("닫기")
+        seen("화장실 상태 확인")
+        capture(folder, "today")
+        tap("완료")
+        seen("오늘 할 일을 모두 마쳤어요.")
+        runBlocking {
+            assertEquals("DONE", database.routineDao().occurrences().single().status)
+            assertEquals(0, database.careDao().countAll())
+        }
+        tap("기록")
+        tap("돌봄 완료")
+        seen("화장실 상태 확인")
+        capture(folder, "completed")
+        tap("되돌리기")
+        seen("완료한 돌봄이 없어요")
+        tap("관찰 기록")
+        tap("홈")
+        seen("나비의 하루")
     }
 
     private fun verifyOptionalStoolCondition() {

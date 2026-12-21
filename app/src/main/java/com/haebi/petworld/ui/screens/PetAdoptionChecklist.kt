@@ -71,6 +71,7 @@ fun PetAdoptionChecklistCard(
         var dialog by rememberSaveable { mutableStateOf<ChecklistDialog?>(null) }
         var saving by remember { mutableStateOf(false) }
         var saveError by remember { mutableStateOf<String?>(null) }
+        KeepCareInputVisible(dialog != null || saving)
 
         fun openDialog(target: ChecklistDialog) {
             saveError = null
@@ -112,8 +113,8 @@ fun PetAdoptionChecklistCard(
                 val vaccinationDate = savedChecklist.nextVaccinationDate
                 Text(
                     if (vaccinationDate != null && vaccinationDate.isBefore(LocalDate.now()))
-                        "저장한 접종일이 지났습니다. 다음 일정을 확인해 주세요. 자동 알림은 제공되지 않습니다."
-                    else "접종일은 기록용이며 자동 알림은 제공되지 않습니다.",
+                        "저장한 접종일이 지났습니다. 다음 일정을 확인해 주세요."
+                    else "보호자가 입력한 접종일만 표시해요. 건강 탭에서 알림을 선택할 수 있어요.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

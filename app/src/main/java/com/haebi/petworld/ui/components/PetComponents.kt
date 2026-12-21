@@ -1,6 +1,12 @@
 package com.haebi.petworld.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import com.haebi.petworld.ui.icons.PetIcons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -77,6 +83,28 @@ fun PetSecondaryButton(
         contentPadding = PaddingValues(horizontal = PetSpacing.large),
     ) {
         Text(label)
+    }
+}
+
+@Composable
+internal fun PetSettingsAction(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    value: String? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(vertical = PetSpacing.small),
+        horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else secondary)
+        if (value != null) Text(value, color = secondary, style = MaterialTheme.typography.bodyMedium)
+        Icon(PetIcons.Chevron, contentDescription = null, tint = secondary)
     }
 }
 

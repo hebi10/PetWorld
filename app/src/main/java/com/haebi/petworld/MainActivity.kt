@@ -1,6 +1,9 @@
 package com.haebi.petworld
 
 import android.content.Intent
+import androidx.compose.runtime.mutableStateOf
+import com.haebi.petworld.reminders.CareReminders
+import com.haebi.petworld.reminders.ReminderTarget
 import androidx.compose.runtime.CompositionLocalProvider
 import com.haebi.petworld.update.LocalPlayUpdates
 import com.haebi.petworld.update.PlayUpdates
@@ -36,9 +39,19 @@ import com.haebi.petworld.ui.screens.PetBackupDialogs
 import com.haebi.petworld.ui.theme.PetWorldTheme
 
 class MainActivity : ComponentActivity() {
+    private val reminder = mutableStateOf<ReminderTarget?>(null)
+    private var recovered = false
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        reminder.value = CareReminders.target(intent)
+    }
+
     private lateinit var playUpdates: PlayUpdates
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        reminder.value = CareReminders.target(intent)
         playUpdates = PlayUpdates(this, savedInstanceState)
         enableEdgeToEdge()
 
@@ -79,6 +92,8 @@ class MainActivity : ComponentActivity() {
                 }
                 return@launch
             }
+            recovered = true
+            CareReminders.reconcile(applicationContext)
             val viewModel = ViewModelProvider(
                 this@MainActivity,
                 MainViewModel.factory(applicationContext),
@@ -117,6 +132,15 @@ class MainActivity : ComponentActivity() {
                             PetWorldApp(
                                 themeMode = themeMode,
                                 petState = state,
+                                routines = viewModel.routineState.collectAsStateWithLifecycle().value,
+                                recent = viewModel.recent.collectAsStateWithLifecycle().value,
+                                onChange = viewModel::changeRoutine,
+                                retryRoutines = viewModel::retryRoutines,
+                                reminder = reminder.value,
+                                consumeReminder = {
+                                    reminder.value = null
+                                    setIntent(Intent(this@MainActivity, MainActivity::class.java))
+                                },
                                 careFeed = care,
                                 photoStore = viewModel.photoStore,
                                 onThemeModeChange = viewModel::setThemeMode,
@@ -157,6 +181,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (recovered) CareReminders.reconcile(applicationContext)
         playUpdates.resume()
     }
 

@@ -4,7 +4,9 @@ import java.time.LocalDate
 import java.util.UUID
 
 enum class PetSpecies(val label: String) {
-    CAT("고양이"), DOG("강아지"), OTHER("기타")
+    CAT("고양이"), DOG("강아지"), OTHER("기타"),
+    SMALL_MAMMAL("소동물"), BIRD("조류"), REPTILE("파충류"), AMPHIBIAN("양서류"),
+    FISH("어류"), INVERTEBRATE("무척추동물")
 }
 
 enum class PetSex(val label: String) {
@@ -57,6 +59,7 @@ data class PetProfile(
     val createdAt: Long,
     val updatedAt: Long,
     val adoptionChecklist: AdoptionChecklist = AdoptionChecklist(),
+    val speciesDetail: String = "",
 )
 
 data class PetDraft(
@@ -72,6 +75,7 @@ data class PetDraft(
     val notes: String,
     val newPhotoUri: String? = null,
     val removePhoto: Boolean = false,
+    val speciesDetail: String = "",
 )
 
 object PetValidation {
@@ -86,6 +90,7 @@ object PetValidation {
 
     fun error(draft: PetDraft, today: LocalDate = LocalDate.now()): String? {
         nameError(draft.name)?.let { return it }
+        if (draft.speciesDetail.trim().length > 60) return "세부 종은 60자 이내로 입력해 주세요."
         if (draft.breed.length > 80) return "품종은 80자 이내로 입력해 주세요."
         if (draft.notes.length > 2_000) return "주의사항은 2,000자 이내로 입력해 주세요."
         if (draft.birthMode == BirthMode.EXACT) {

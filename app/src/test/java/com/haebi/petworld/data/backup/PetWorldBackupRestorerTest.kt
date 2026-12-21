@@ -6,8 +6,11 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.room.CareEntity
+import com.haebi.petworld.data.room.HiddenSuggestionEntity
+import com.haebi.petworld.data.room.OccurrenceEntity
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
+import com.haebi.petworld.data.room.RoutineEntity
 import com.haebi.petworld.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -53,6 +56,7 @@ class PetWorldBackupRestorerTest {
             assertNull(preview.createdAtMillis)
             assertEquals(listOf("기존 반려동물"), preview.petNames)
             assertEquals(1, preview.recordCount)
+            assertEquals(0, preview.routineCount)
             assertEquals("original", database.petDao().list().single().id)
             assertEquals(ThemeMode.LIGHT, prefs.themeMode.first())
             assertEquals("original", prefs.selectedPetId.first())
@@ -204,6 +208,7 @@ class PetWorldBackupRestorerTest {
             val pet = database.petDao().list().single()
             assertEquals("legacy-pet", pet.id)
             assertEquals("기존 반려동물", pet.name)
+            assertEquals("", pet.speciesDetail)
             assertFalse(pet.vaccinationHistoryChecked)
             assertNull(pet.nextVaccinationDate)
             assertFalse(pet.firstCheckupBooked)
@@ -224,6 +229,136 @@ class PetWorldBackupRestorerTest {
             database.close()
             prefs.setThemeMode(ThemeMode.SYSTEM)
             prefs.selectPet(null)
+        }
+    }
+
+    @Test fun v4RoundTripKeepsChoicesAndHistoryButRequiresConsentOnThisDevice() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
+        val prefs = ThemePreferences(context)
+        val original = pet("cat", null).copy(name = "나비", species = "BIRD", speciesDetail = "왕관앵무")
+        val archived = pet("dog", null).copy(name = "초코", species = "OTHER", isArchived = true)
+        val routine = dailyWater(original.id)
+        val done = OccurrenceEntity(
+            petId = original.id, routineId = routine.id, scheduledAt = "2026-12-21T09:30",
+            status = "DONE", title = routine.title, note = "그릇 세척", snoozeUntil = null, notifiedAt = null,
+        )
+        val hidden = HiddenSuggestionEntity(original.id, "water-check")
+        val password = "round-trip".toCharArray()
+        try {
+            db.petDao().insert(original)
+            db.petDao().insert(archived)
+            db.routineDao().insertRoutines(listOf(routine))
+            db.routineDao().insertOccurrences(listOf(done))
+            db.routineDao().insertHidden(listOf(hidden))
+            val output = ByteArrayOutputStream()
+            PetWorldBackupExporter(context, db, prefs).exportToStream(output, password)
+            db.petDao().deleteAll()
+            assertTrue(db.routineDao().routines().isEmpty())
+            assertTrue(db.routineDao().occurrences().isEmpty())
+            assertTrue(db.routineDao().hidden().isEmpty())
+
+            val restorer = PetWorldBackupRestorer(context, db, prefs)
+            val backup = output.toByteArray()
+            val preview = restorer.previewFromStream(backup.inputStream(), password)
+            assertEquals(1, preview.archivedPetCount)
+            assertEquals(1, preview.routineCount)
+            assertEquals(0, preview.currentRoutineCount)
+            assertEquals(0, preview.recordCount)
+            restorer.restoreFromStream(backup.inputStream(), password, preview)
+            assertEquals(setOf(original, archived), db.petDao().list().toSet())
+            assertEquals(listOf(routine.copy(confirmed = false)), db.routineDao().routines())
+            assertEquals(listOf(done), db.routineDao().occurrences())
+            assertEquals(listOf(hidden), db.routineDao().hidden())
+            assertTrue(db.careDao().listAll().isEmpty())
+        } finally {
+            db.close()
+            prefs.setThemeMode(ThemeMode.SYSTEM)
+            prefs.selectPet(null)
+        }
+    }
+
+    @Test fun changedLocalRoutineCountRequiresAnotherPreviewBeforeReplacement() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
+        val password = "check-preview".toCharArray()
+        val archive = encryptedLegacyArchive(password)
+        val before = pet("local", null)
+        val newRoutine = dailyWater(before.id)
+        try {
+            db.petDao().insert(before)
+            val restorer = PetWorldBackupRestorer(context, db)
+            val preview = restorer.previewFromStream(archive.inputStream(), password)
+            db.routineDao().insertRoutines(listOf(newRoutine))
+            val result = runCatching { restorer.restoreFromStream(archive.inputStream(), password, preview) }
+            assertTrue(result.isFailure)
+            assertEquals(before, db.petDao().list().single())
+            assertEquals(newRoutine, db.routineDao().routines().single())
+            assertFalse(PetWorldRecoveryJournal(context).hasPending())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun legacySchemaThreePreservesOtherSpeciesHealthAndArchivedDataWithoutCreatingSchedules() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
+        val prefs = ThemePreferences(context)
+        val password = "test-legacy-three".toCharArray()
+        val backup = encryptedLegacyArchive(password, version = 3) { json ->
+            json.getJSONArray("pets").getJSONObject(0)
+                .put("species", "OTHER").put("name", "초코").put("isArchived", true)
+                .put("vaccinationHistoryChecked", true).put("nextVaccinationDate", "2026-12-30")
+                .put("firstCheckupBooked", false).put("clinicName", "").put("clinicPhone", "")
+            json.getJSONArray("careEntries").getJSONObject(0).put("stoolCondition", "SOFT")
+        }
+        try {
+            db.petDao().insert(pet("before", null))
+            db.routineDao().insertRoutines(listOf(dailyWater("before")))
+            val restorer = PetWorldBackupRestorer(context, db, prefs)
+            val preview = restorer.previewFromStream(backup.inputStream(), password)
+            assertEquals(0, preview.routineCount)
+            assertEquals(1, preview.currentRoutineCount)
+            assertEquals(1, preview.archivedPetCount)
+            restorer.restoreFromStream(backup.inputStream(), password, preview)
+            assertTrue(db.routineDao().routines().isEmpty())
+            val pet = db.petDao().list().single()
+            assertEquals("OTHER", pet.species)
+            assertEquals("초코", pet.name)
+            assertEquals("", pet.speciesDetail)
+            assertTrue(pet.isArchived)
+            assertTrue(pet.vaccinationHistoryChecked)
+            assertEquals("2026-12-30", pet.nextVaccinationDate)
+            assertEquals("SOFT", db.careDao().listAll().single().stoolCondition)
+        } finally {
+            db.close()
+            prefs.setThemeMode(ThemeMode.SYSTEM)
+            prefs.selectPet(null)
+        }
+    }
+
+    @Test fun incompleteV4CannotPreviewOrReplaceCurrentProfiles() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
+        val password = "test-incomplete".toCharArray()
+        val before = pet("cat", null).copy(name = "나비", speciesDetail = "코리안 숏헤어")
+        try {
+            db.petDao().insert(before)
+            val restorer = PetWorldBackupRestorer(context, db)
+            for (key in listOf("routines", "occurrences", "hiddenSuggestions", "speciesDetail", "tooLong")) {
+                val bytes = encryptedLegacyArchive(password, version = 4) { data ->
+                    data.put("routines", JSONArray()).put("occurrences", JSONArray()).put("hiddenSuggestions", JSONArray())
+                    val profile = data.getJSONArray("pets").getJSONObject(0)
+                    profile.put("speciesDetail", if (key == "tooLong") "가".repeat(61) else "")
+                    if (key == "speciesDetail") profile.remove(key) else data.remove(key)
+                }
+                assertTrue(key, runCatching { restorer.previewFromStream(bytes.inputStream(), password) }.isFailure)
+                assertTrue(key, runCatching { restorer.restoreFromStream(bytes.inputStream(), password) }.isFailure)
+                assertEquals(before, db.petDao().list().single())
+                assertFalse(PetWorldRecoveryJournal(context).hasPending())
+            }
+        } finally {
+            db.close()
         }
     }
 
@@ -329,11 +464,12 @@ class PetWorldBackupRestorerTest {
     private fun encryptedLegacyArchive(
         password: CharArray,
         createdAt: Long? = 5L,
+        version: Int = 2,
         change: (JSONObject) -> Unit = {},
     ): ByteArray {
         val source = """
             {
-              "schemaVersion": 2,
+              "schemaVersion": $version,
               "pets": [{
                 "id": "legacy-pet", "name": "기존 반려동물", "species": "CAT", "breed": "",
                 "birthday": null, "estimatedAgeYears": null, "sex": "UNKNOWN",
@@ -361,7 +497,7 @@ class PetWorldBackupRestorerTest {
             .put("sha256", digest)
         val manifest = JSONObject()
             .put("formatVersion", 1)
-            .put("schemaVersion", 2)
+            .put("schemaVersion", version)
             .apply { if (createdAt != null) put("createdAt", createdAt) }
             .put("files", JSONArray().put(entry))
             .toString().toByteArray(Charsets.UTF_8)
@@ -383,6 +519,12 @@ class PetWorldBackupRestorerTest {
         birthday = null, estimatedAgeYears = null, sex = "UNKNOWN",
         neuterStatus = "UNKNOWN", notes = "", photoFile = photo,
         isArchived = false, createdAt = 1L, updatedAt = 1L,
+    )
+
+    private fun dailyWater(petId: String) = RoutineEntity(
+        id = "daily-water", petId = petId, title = "물그릇 확인",
+        startDate = "2026-12-21", time = "09:30", weekdays = 127,
+        zoneId = null, paused = false, notify = true, confirmed = true, source = null,
     )
 
     private fun care(id: String, petId: String) = CareEntity(

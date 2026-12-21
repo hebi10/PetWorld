@@ -40,6 +40,17 @@ class PetWorldRecordListCaptureTest {
                 val folder = File(root, mode.name.lowercase()).apply { mkdirs() }
                 ActivityScenario.launch(MainActivity::class.java).use {
                     seen("나비의 하루")
+                    val overview = File(root, "overview-${mode.name.lowercase()}").apply { mkdirs() }
+                    capture(overview, "home")
+                    tap("건강")
+                    seen("다가오는 일정")
+                    seen("최근 체중 4.5kg")
+                    capture(overview, "health")
+                    tap("통계")
+                    seen("30일 중")
+                    seen("일 측정 · 2건")
+                    seen("최근 측정 4.5kg")
+                    capture(overview, "stats")
                     tap("기록")
                     seen("나비의 생활 기록")
                     seen("기간: 7일")
@@ -93,7 +104,7 @@ class PetWorldRecordListCaptureTest {
                     capture(folder, "S12-record-edit")
                     tap("닫기")
                     seen("나비의 음수 기록")
-                    tap("기록 삭제")
+                    tap("삭제 내용 확인")
                     seen("나비의 음수 기록을 삭제할까요?")
                     seen("삭제 대상 · 음수 기록")
                     seen("기록 값")

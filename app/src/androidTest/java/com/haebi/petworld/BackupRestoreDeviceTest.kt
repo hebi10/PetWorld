@@ -15,6 +15,7 @@ import com.haebi.petworld.data.backup.PetWorldMutationGate
 import com.haebi.petworld.data.backup.PetWorldRecoveryJournal
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
+import com.haebi.petworld.data.room.RoutineEntity
 import com.haebi.petworld.data.toEntity
 import com.haebi.petworld.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.first
@@ -68,6 +69,7 @@ class BackupRestoreDeviceTest {
         }
         val originalPhoto = photo.readBytes()
         val originalPet = pet(id, photoName).copy(
+            speciesDetail = "코리안 숏헤어",
             vaccinationHistoryChecked = true,
             nextVaccinationDate = "2026-12-05",
             firstCheckupBooked = true,
@@ -84,6 +86,12 @@ class BackupRestoreDeviceTest {
             note = "관찰 메모",
         ).toEntity(now = 1L, photoFile = photoName).copy(stoolCondition = "FORMED")
         database.petDao().insert(originalPet)
+        val routine = RoutineEntity(
+            id = UUID.randomUUID().toString(), petId = id, title = "물그릇 확인",
+            startDate = "2026-12-21", time = "09:30", weekdays = 127,
+            zoneId = null, paused = false, notify = true, confirmed = true, source = null,
+        )
+        database.routineDao().insertRoutines(listOf(routine))
         database.careDao().insert(stool)
         settings.selectPet(id)
         settings.setThemeMode(ThemeMode.DARK)
@@ -100,6 +108,7 @@ class BackupRestoreDeviceTest {
             .restoreFromStream(ByteArrayInputStream(bytes), "qa-secret-password".toCharArray())
 
         assertEquals(originalPet, database.petDao().list().single())
+        assertEquals(routine.copy(confirmed = false), database.routineDao().routines().single())
         assertEquals(stool, database.careDao().listAll().single())
         assertEquals(id, settings.selectedPetId.first())
         assertEquals(ThemeMode.DARK, settings.themeMode.first())

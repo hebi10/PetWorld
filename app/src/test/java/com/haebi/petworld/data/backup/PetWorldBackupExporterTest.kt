@@ -44,6 +44,7 @@ class PetWorldBackupExporterTest {
 
         try {
             database.petDao().insert(pet("cat", photoName).copy(
+                speciesDetail = "코리안 숏헤어",
                 vaccinationHistoryChecked = true,
                 nextVaccinationDate = "2026-12-05",
                 firstCheckupBooked = true,
@@ -80,12 +81,16 @@ class PetWorldBackupExporterTest {
             verified.delete()
 
             val data = JSONObject(String(archive.getValue("data.json"), Charsets.UTF_8))
-            assertEquals(3, data.getInt("schemaVersion"))
+            assertEquals(4, data.getInt("schemaVersion"))
+            assertEquals(0, data.getJSONArray("routines").length())
+            assertEquals(0, data.getJSONArray("occurrences").length())
+            assertEquals(0, data.getJSONArray("hiddenSuggestions").length())
             val pets = data.getJSONArray("pets")
             val entries = data.getJSONArray("careEntries")
             assertEquals(2, pets.length())
             assertEquals(2, entries.length())
             val cat = pets.byId("cat")
+            assertEquals("코리안 숏헤어", cat.getString("speciesDetail"))
             assertTrue(cat.getBoolean("vaccinationHistoryChecked"))
             assertEquals("2026-12-05", cat.getString("nextVaccinationDate"))
             assertTrue(cat.getBoolean("firstCheckupBooked"))
@@ -99,7 +104,7 @@ class PetWorldBackupExporterTest {
 
             val manifest = JSONObject(String(archive.getValue("manifest.json"), Charsets.UTF_8))
             assertEquals(1, manifest.getInt("formatVersion"))
-            assertEquals(3, manifest.getInt("schemaVersion"))
+            assertEquals(4, manifest.getInt("schemaVersion"))
             val items = manifest.getJSONArray("files")
             assertEquals(2, items.length())
             for (index in 0 until items.length()) {

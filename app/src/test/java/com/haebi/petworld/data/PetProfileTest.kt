@@ -19,6 +19,13 @@ class PetProfileTest {
         isArchived = archived, createdAt = 1L, updatedAt = 1L,
     )
 
+    @Test fun groupsDoNotChangeLegacyIdsOrInferAnAnimalFromItsName() {
+        assertEquals(listOf("CAT", "DOG", "OTHER"), PetSpecies.entries.take(3).map { it.name })
+        assertEquals(PetSpecies.OTHER, pet("토끼").copy(species = PetSpecies.OTHER).species)
+        assertEquals(setOf("고양이", "강아지", "기타", "소동물", "조류", "파충류", "양서류", "어류", "무척추동물"),
+            PetSpecies.entries.map { it.label }.toSet())
+    }
+
     @Test fun nameIsRequired() {
         assertEquals("이름을 입력해 주세요.", PetValidation.error(draft().copy(name = "   "), today))
     }

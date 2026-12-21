@@ -60,6 +60,14 @@ class CareRecordMetadataTest {
         val invalidZone = record.copy(timezoneId = "invalid-zone")
         assertEquals(ZoneId.systemDefault(), invalidZone.displayRecordZone())
         assertEquals(record.copy(timezoneId = ZoneId.systemDefault().id).displayDateTime(), invalidZone.displayDateTime())
+        assertTrue(record.observationZoneLabel().contains("UTC+09:00"))
+        assertTrue(record.observationZoneLabel().contains("Asia/Seoul"))
+    }
+
+    @Test fun datePickerUsesTheObservationsCalendarDayEvenWhenTheDeviceHasNotReachedIt() {
+        val pickerZone = ZoneId.of("America/Los_Angeles")
+        val limit = observationDateLimitMillis(occurred, ZoneId.of("Asia/Seoul"), pickerZone)
+        assertEquals("2026-11-10", Instant.ofEpochMilli(limit).atZone(pickerZone).toLocalDate().toString())
     }
 
     @Test fun editedRecordPreservesCreationTimeAndExposesUpdatedTime() {

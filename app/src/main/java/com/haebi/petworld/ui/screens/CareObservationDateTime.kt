@@ -26,10 +26,15 @@ import java.time.format.DateTimeFormatter
 private val observationDateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 private val observationTimeFormat = DateTimeFormatter.ofPattern("HH:mm")
 
+// Android's date picker reads its limit in the device zone, even for an observation made abroad.
+internal fun observationDateLimitMillis(now: Long, zone: ZoneId, pickerZone: ZoneId): Long =
+    Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atStartOfDay(pickerZone).toInstant().toEpochMilli()
+
 @Composable
 internal fun CareObservationDateTime(
     occurredAt: Long,
     zone: ZoneId,
+    enabled: Boolean = true,
     onOccurredAtChange: (Long) -> Unit,
 ) {
     val context = LocalContext.current
@@ -42,12 +47,17 @@ internal fun CareObservationDateTime(
         verticalArrangement = Arrangement.spacedBy(PetSpacing.small),
     ) {
         Text("관찰 시각", style = MaterialTheme.typography.labelLarge)
+        if (zone != ZoneId.systemDefault()) {
+            Text("관찰 당시 시간대 · ${zone.id}", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Row(
             modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
         ) {
             PetSecondaryButton(
                 label = dateLabel,
+                enabled = enabled,
                 modifier = Modifier.weight(1.65f).semantics {
                     contentDescription = "관찰 날짜 $dateLabel 선택"
                 },
@@ -63,11 +73,16 @@ internal fun CareObservationDateTime(
                             onOccurredAtChange(datetime.atZone(zone).toInstant().toEpochMilli())
                         },
                         day.year, day.monthValue - 1, day.dayOfMonth,
-                    ).apply { datePicker.maxDate = System.currentTimeMillis() }.show()
+                    ).apply {
+                        datePicker.maxDate = observationDateLimitMillis(
+                            System.currentTimeMillis(), zone, ZoneId.systemDefault(),
+                        )
+                    }.show()
                 },
             )
             PetSecondaryButton(
                 label = timeLabel,
+                enabled = enabled,
                 modifier = Modifier.weight(1f).semantics {
                     contentDescription = "관찰 시간 $timeLabel 선택"
                 },

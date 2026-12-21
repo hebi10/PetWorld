@@ -178,7 +178,7 @@ class PetWorldScreenCaptureTest {
                 } else {
                     null
                 }
-                ensureVisible("기록 삭제", detailScrollArea)
+                ensureVisible("삭제 내용 확인", detailScrollArea)
                 scrollToTop(scrollArea = detailScrollArea)
                 mustSee("발생 시각")
                 ensureVisible("시간대", detailScrollArea)
@@ -193,7 +193,7 @@ class PetWorldScreenCaptureTest {
                 shot(folder, "S12-record-edit")
                 assertCareFormMaxWidth(folder, "S12-record-edit", "음수", edit = true)
                 tap("닫기")
-                tap("기록 삭제", detailScrollArea)
+                tap("삭제 내용 확인", detailScrollArea)
                 mustSee("나비의 음수 기록을 삭제할까요?")
                 mustSee("삭제 대상 · 음수 기록")
                 mustSee("기록 값")
@@ -204,7 +204,7 @@ class PetWorldScreenCaptureTest {
 
                 tap("건강")
                 mustSee("나비의 체중·건강")
-                mustSee("최근 체중 4.5kg")
+                ensureVisible("최근 체중 4.5kg")
                 ensureVisible("이전 체중 4.4kg")
                 ensureVisible("직전 측정 대비 +0.1kg")
                 shot(folder, "S18-health")
@@ -213,13 +213,13 @@ class PetWorldScreenCaptureTest {
                 mustSee("나비의 기록 통계")
                 mustSee("체중 변화")
                 mustSee("최근 측정 4.5kg")
-                mustSee("최저 4.4kg · 최고 4.5kg")
+                ensureVisible("최저 4.4kg · 최고 4.5kg")
                 shot(folder, "S14-statistics")
                 assertExpandedPaneOrder("체중 변화", "생활 기록 요약", folder, "UI10D-statistics-wide")
                 tap("더보기")
-                mustSee("데이터 관리")
+                ensureVisible("데이터 관리")
                 if (context.resources.configuration.fontScale >= 1.3f) {
-                    mustSee("추가")
+                    ensureVisible("추가")
                     shot(folder, "UI10C-settings-compact")
                 }
                 shot(folder, "S30-settings")
@@ -233,7 +233,7 @@ class PetWorldScreenCaptureTest {
                 shot(folder, "S31-restore-file-picker")
                 device.pressBack()
                 dismissSystemAnr()
-                mustSee("설정")
+                ensureVisible("일정과 알림")
 
                 tap("홈")
                 tap("수정", description = "나비 프로필 수정")
@@ -249,7 +249,7 @@ class PetWorldScreenCaptureTest {
                     shot(folder, "UI10C-manager-compact")
                 }
                 shot(folder, "S16-profile-manager")
-                tap("영구 삭제")
+                tap("삭제 내용 확인")
                 mustSee("프로필을 삭제하시겠습니까?")
                 shot(folder, "S33-profile-delete-dialog")
                 tap("취소")
@@ -343,6 +343,7 @@ class PetWorldScreenCaptureTest {
 
     private fun assertVaccinationHistoryChecked(expected: Boolean) {
         val label = "접종 이력 확인"
+        ensureVisible(label)
         ensureVisible(label)
         val labeledCheckbox = By.text(label).checkable(true).checked(expected)
         val checkboxWithLabel = By.checkable(true).checked(expected).hasDescendant(By.text(label))
