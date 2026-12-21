@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
+import com.haebi.petworld.data.room.RoutineEntity
 import com.haebi.petworld.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.first
 import java.io.File
@@ -55,9 +56,15 @@ class PetWorldRecoveryJournalTest {
         val originalPhoto = File(photos, "pet_${java.util.UUID.randomUUID()}.jpg")
         val interruptedPhoto = File(photos, "pet_${java.util.UUID.randomUUID()}.jpg")
         val unrelatedPhoto = File(photos, "pet_${java.util.UUID.randomUUID()}.jpg")
+        val originalReminder = RoutineEntity(
+            id = "daily-water", petId = "before", title = "물그릇 확인",
+            startDate = "2026-12-21", time = "09:30", weekdays = 127,
+            zoneId = null, paused = false, notify = true, confirmed = true, source = null,
+        )
         try {
             originalPhoto.writeBytes(byteArrayOf(1, 2, 3))
             db.petDao().insert(pet("before").copy(photoFile = originalPhoto.name))
+            db.routineDao().insertRoutines(listOf(originalReminder))
             prefs.setThemeMode(ThemeMode.DARK)
             prefs.selectPet("before")
             PetWorldMutationGate.mutex.withLock {
@@ -75,6 +82,7 @@ class PetWorldRecoveryJournalTest {
                 .allowMainThreadQueries().build()
             assertTrue(journal.recoverIfPending(reopened!!, prefs))
             assertEquals("before", reopened!!.petDao().list().single().id)
+            assertEquals(originalReminder, reopened!!.routineDao().routines().single())
             assertEquals("before", prefs.selectedPetId.first())
             assertEquals(ThemeMode.DARK, prefs.themeMode.first())
             assertFalse(journal.hasPending())

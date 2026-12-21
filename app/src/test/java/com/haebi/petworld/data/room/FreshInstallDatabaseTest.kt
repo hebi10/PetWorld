@@ -19,6 +19,10 @@ class FreshInstallDatabaseTest {
         try {
             assertTrue("A new install must have no pet profiles", database.petDao().list().isEmpty())
             assertTrue("A new install must have no care records", database.careDao().listAll().isEmpty())
+            assertTrue("No photo may be referenced", database.careDao().referencedPhotoNames().isEmpty())
+            assertTrue("No schedule or reminder may be created", database.routineDao().routines().isEmpty())
+            assertTrue("No completed tasks may be created", database.routineDao().occurrences().isEmpty())
+            assertTrue("No suggestion may start hidden", database.routineDao().hidden().isEmpty())
         } finally {
             database.close()
         }

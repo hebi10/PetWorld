@@ -72,7 +72,7 @@ class LegacyRoomMigrationTest {
 
     private fun openRoom() {
         database = Room.databaseBuilder(context, PetWorldDatabase::class.java, name)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .build()
     }
 
@@ -143,6 +143,50 @@ class LegacyRoomMigrationTest {
         assertNull(record.stoolCondition)
     }
 
+    @Test fun v3PreservesOtherSpeciesNamesArchiveDatesAndSharedPhotosWithoutGuessingDetails() = runBlocking {
+        seedV2CareRecord()
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name)
+            .callback(object : SupportSQLiteOpenHelper.Callback(3) {
+                override fun onCreate(db: SupportSQLiteDatabase) = error("Expected v2")
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                    check(oldVersion == 2 && newVersion == 3)
+                    MIGRATION_2_3.migrate(db)
+                }
+            })
+            .build()
+        FrameworkSQLiteOpenHelperFactory().create(config).use {
+            val v3 = it.writableDatabase
+            v3.execSQL("UPDATE pets SET name = '나비', species = 'OTHER', " +
+                "breed = '토끼', photo_file = 'pet_test.jpg', next_vaccination_date = '2026-12-30' " +
+                "WHERE id = 'dog-2'")
+            v3.execSQL("UPDATE care_entries SET stool_condition = 'FORMED' WHERE id = 'care-v2'")
+        }
+
+        openRoom()
+        val profiles = database.petDao().list()
+        assertEquals(2, profiles.count { it.name == "나비" })
+        assertTrue(profiles.all { it.photoFile == "pet_test.jpg" && it.speciesDetail.isEmpty() })
+        val other = profiles.single { it.id == "dog-2" }
+        assertEquals("OTHER", other.species)
+        assertEquals("토끼", other.breed)
+        assertTrue(other.isArchived)
+        assertEquals("2026-12-30", other.nextVaccinationDate)
+        assertTrue(database.routineDao().routines().isEmpty())
+        assertTrue(database.routineDao().occurrences().isEmpty())
+        assertTrue(database.routineDao().hidden().isEmpty())
+        val care = database.careDao().listAll().single()
+        assertEquals("cat-1", care.petId)
+        assertEquals("care_test.jpg", care.photoFile)
+        assertEquals("FORMED", care.stoolCondition)
+        assertEquals(1_700_000_000_000L, care.occurredAt)
+
+        val revised = other.copy(species = "SMALL_MAMMAL", speciesDetail = "토끼")
+        assertEquals(1, database.petDao().update(revised.toDomain().toEntity()))
+        assertEquals(revised, database.petDao().find(other.id))
+    }
+
     private fun seedV2CareRecord() {
         val configuration = SupportSQLiteOpenHelper.Configuration.builder(context)
             .name(name)
@@ -171,6 +215,7 @@ class LegacyRoomMigrationTest {
     }
 
     private fun assertSetupDefaults(pet: PetEntity) {
+        assertEquals("", pet.speciesDetail)
         assertFalse(pet.vaccinationHistoryChecked)
         assertNull(pet.nextVaccinationDate)
         assertFalse(pet.firstCheckupBooked)

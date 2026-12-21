@@ -14,8 +14,12 @@ import com.haebi.petworld.data.EliminationKind
 import com.haebi.petworld.data.StoolCondition
 import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.room.CareEntity
+import com.haebi.petworld.data.room.HiddenSuggestionEntity
+import com.haebi.petworld.data.room.OccurrenceEntity
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
+import com.haebi.petworld.data.room.RoutineEntity
+import com.haebi.petworld.data.validateRoutineData
 import com.haebi.petworld.data.validationError
 import com.haebi.petworld.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +45,16 @@ data class BackupPreview internal constructor(
     internal val fingerprint: String,
     val currentPetCount: Int = 0,
     val currentRecordCount: Int = 0,
+    val archivedPetCount: Int = 0,
+    val currentArchivedPetCount: Int = 0,
+    val routineCount: Int = 0,
+    val currentRoutineCount: Int = 0,
+    val occurrenceCount: Int = 0,
+    val currentOccurrenceCount: Int = 0,
+    val vaccinationCount: Int = 0,
+    val currentVaccinationCount: Int = 0,
+    val photoCount: Int = 0,
+    val currentPhotoCount: Int = 0,
 )
 
 /**
@@ -67,15 +81,21 @@ class PetWorldBackupRestorer(
 
     internal suspend fun previewFromStream(source: InputStream, password: CharArray): BackupPreview =
         PetWorldMutationGate.mutex.withLock {
-            withVerifiedArchive(source, password) { archive ->
-                database.withTransaction {
-                    archive.preview.copy(
-                        currentPetCount = database.petDao().countAll(),
-                        currentRecordCount = database.careDao().countAll(),
-                    )
-                }
-            }
+            withVerifiedArchive(source, password) { it.preview.withCurrentCounts() }
         }
+
+    private suspend fun BackupPreview.withCurrentCounts(): BackupPreview = database.withTransaction {
+        val pets = database.petDao().list()
+        copy(
+            currentPetCount = pets.size,
+            currentArchivedPetCount = pets.count { it.isArchived },
+            currentVaccinationCount = pets.count { it.nextVaccinationDate != null },
+            currentRecordCount = database.careDao().countAll(),
+            currentPhotoCount = database.careDao().referencedPhotoNames().size,
+            currentRoutineCount = database.routineDao().routines().size,
+            currentOccurrenceCount = database.routineDao().occurrences().size,
+        )
+    }
 
     suspend fun restoreFromStream(
         source: InputStream,
@@ -86,6 +106,9 @@ class PetWorldBackupRestorer(
             withVerifiedArchive(source, password) { archive ->
                 require(expectedPreview == null || expectedPreview.fingerprint == archive.preview.fingerprint) {
                     "백업 파일 내용이 미리보기 이후 변경되었습니다. 파일을 다시 선택해 주세요."
+                }
+                if (expectedPreview != null && expectedPreview != archive.preview.withCurrentCounts()) {
+                    throw BackupProblem("미리보기 이후 기기 자료가 변경되었습니다. 백업 파일을 다시 선택해 건수를 확인해 주세요.")
                 }
                 applyValidatedArchive(archive, createJournal = true)
             }
@@ -118,8 +141,7 @@ class PetWorldBackupRestorer(
     }
 
     private data class ValidatedArchive(
-        val pets: List<PetEntity>,
-        val entries: List<CareEntity>,
+        val rows: BackupRows,
         val mode: ThemeMode,
         val selectedPet: String?,
         val photos: Map<String, File>,
@@ -189,15 +211,13 @@ class PetWorldBackupRestorer(
         require(indexed == files.keys.minus("manifest.json")) { "검증되지 않은 백업 항목이 있습니다." }
 
         val data = try {
-            readData(files.getValue("data.json"))
+            readData(files.getValue("data.json"), schemaVersion)
         } catch (invalid: IllegalArgumentException) {
-            throw BackupProblem("백업에 지원하지 않는 프로필 또는 기록 값이 있습니다. 원본 앱의 기록을 확인해 주세요.")
+            throw BackupProblem("백업의 프로필, 일정 또는 기록을 읽을 수 없습니다. 원본 앱에서 내용을 확인해 주세요.")
         } catch (invalid: java.time.DateTimeException) {
             throw BackupProblem("백업에 올바르지 않은 날짜가 있습니다. 원본 앱의 기록을 확인해 주세요.")
         }
-        require(data.schemaVersion == schemaVersion) { "백업과 데이터 버전이 일치하지 않습니다." }
-        val pets = data.pets
-        val entries = data.entries
+        val (pets, entries) = data.rows
         val ids = pets.mapTo(mutableSetOf()) { it.id }
         require(ids.size == pets.size && ids.all { it.isNotBlank() }) { "중복된 반려동물 ID입니다." }
         require(entries.all { it.id.isNotBlank() } && entries.map { it.id }.distinct().size == entries.size) { "중복된 기록 ID입니다." }
@@ -213,12 +233,17 @@ class PetWorldBackupRestorer(
         require(referenced == files.keys.filter { it.startsWith("photos/") }
             .map { it.removePrefix("photos/") }.toSet()) { "참조 사진 구성이 일치하지 않습니다." }
         return ValidatedArchive(
-            pets, entries, mode, selected,
+            data.rows, mode, selected,
             referenced.associateWith { files.getValue("photos/$it") },
             BackupPreview(
                 createdAtMillis = manifest.optLong("createdAt").takeIf { it > 0L },
                 petNames = pets.map { it.name },
                 recordCount = entries.size,
+                archivedPetCount = pets.count { it.isArchived },
+                vaccinationCount = pets.count { it.nextVaccinationDate != null },
+                routineCount = data.rows.routines.size,
+                occurrenceCount = data.rows.occurrences.size,
+                photoCount = referenced.size,
                 fingerprint = MessageDigest.getInstance("SHA-256").digest(manifestBytes)
                     .joinToString("") { "%02x".format(it) },
             ),
@@ -239,7 +264,7 @@ class PetWorldBackupRestorer(
         val introducedPhotos = archive.photos.keys.filterNot { File(photoDirectory, it).exists() }.toSet()
         journal?.begin(database, preferences, introducedPhotos)
         val oldRecords = try {
-            database.withTransaction { database.petDao().list() to database.careDao().listAll() }
+            database.readBackupRows()
         } catch (error: Exception) {
             journal?.complete()
             throw error
@@ -260,11 +285,12 @@ class PetWorldBackupRestorer(
                     FileOutputStream(target, /* append = */ true).use { it.fd.sync() }
                 }
             }
-            database.withTransaction {
-                database.petDao().deleteAll()
-                archive.pets.forEach { database.petDao().insert(it) }
-                archive.entries.forEach { database.careDao().insert(it) }
-            }
+            // A user archive carries notification preferences, never consent for this device.
+            // Only the private recovery journal can restore a previously confirmed alarm.
+            val replacement = if (createJournal) archive.rows.copy(
+                routines = archive.rows.routines.map { it.copy(confirmed = false) },
+            ) else archive.rows
+            database.replaceBackupRows(replacement)
             dbReplaced = true
             preferences.applyRestoredSettings(archive.mode, archive.selectedPet)
             journal?.complete()
@@ -272,11 +298,7 @@ class PetWorldBackupRestorer(
         } catch (error: Exception) {
             if (dbReplaced) {
                 try {
-                    database.withTransaction {
-                        database.petDao().deleteAll()
-                        oldRecords.first.forEach { database.petDao().insert(it) }
-                        oldRecords.second.forEach { database.careDao().insert(it) }
-                    }
+                    database.replaceBackupRows(oldRecords)
                     preferences.applyRestoredSettings(oldMode, oldSelected)
                 } catch (rollback: Exception) {
                     rollbackSafe = false
@@ -289,7 +311,7 @@ class PetWorldBackupRestorer(
             if (!completed && rollbackSafe) newPhotos.forEach { it.delete() }
         }
         if (createJournal) {
-            val retired = backupPhotoReferences(oldRecords.first, oldRecords.second) - archive.photos.keys
+            val retired = backupPhotoReferences(oldRecords.pets, oldRecords.entries) - archive.photos.keys
             deleteBackupPhotos(photoDirectory, retired)
         }
     }
@@ -324,16 +346,17 @@ class PetWorldBackupRestorer(
         nullableLong(key)?.also { require(it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) }?.toInt()
 
     private data class ArchiveData(
-        val schemaVersion: Int?,
-        val pets: List<PetEntity>,
-        val entries: List<CareEntity>,
+        val rows: BackupRows,
         val settings: JSONObject,
     )
 
-    private fun readData(file: File): ArchiveData = JsonReader(file.reader(Charsets.UTF_8)).use { reader ->
+    private fun readData(file: File, schema: Int): ArchiveData = JsonReader(file.reader(Charsets.UTF_8)).use { reader ->
         var version: Int? = null
         var pets: List<PetEntity>? = null
         var entries: List<CareEntity>? = null
+        var routines: List<RoutineEntity>? = null
+        var occurrences: List<OccurrenceEntity>? = null
+        var hidden: List<HiddenSuggestionEntity>? = null
         var settings: JSONObject? = null
         reader.beginObject()
         val keys = mutableSetOf<String>()
@@ -341,16 +364,34 @@ class PetWorldBackupRestorer(
             val key = reader.nextName()
             require(keys.add(key))
             when (key) {
-                "schemaVersion" -> version = reader.nextInt()
-                "pets" -> pets = reader.readObjects { toPet() }
+                "schemaVersion" -> {
+                    require(reader.peek() == JsonToken.NUMBER)
+                    version = requireNotNull(reader.nextString().toIntOrNull())
+                }
+                "pets" -> pets = reader.readObjects { toPet(schema) }
                 "careEntries" -> entries = reader.readObjects { toCare() }
+                "routines" -> routines = reader.readObjects { toRoutine() }
+                "occurrences" -> occurrences = reader.readObjects { toOccurrence() }
+                "hiddenSuggestions" -> hidden = reader.readObjects {
+                    HiddenSuggestionEntity(requiredString("petId"), requiredString("source"))
+                }
                 "settings" -> settings = reader.readFields()
                 else -> reader.skipValue()
             }
         }
         reader.endObject()
         require(reader.peek() == JsonToken.END_DOCUMENT) { "백업 데이터 형식이 올바르지 않습니다." }
-        ArchiveData(version, requireNotNull(pets), requireNotNull(entries), requireNotNull(settings))
+        require(version == schema) { "백업과 데이터 버전이 일치하지 않습니다." }
+        if (schema >= 4) {
+            require(routines != null && occurrences != null && hidden != null)
+        } else {
+            require(routines == null && occurrences == null && hidden == null)
+        }
+        val rows = BackupRows(
+            requireNotNull(pets), requireNotNull(entries), routines.orEmpty(), occurrences.orEmpty(), hidden.orEmpty(),
+        )
+        validateRoutineData(rows.pets, rows.routines, rows.occurrences, rows.hidden)
+        ArchiveData(rows, requireNotNull(settings))
     }
 
     private fun <T> JsonReader.readObjects(transform: JSONObject.() -> T): List<T> {
@@ -385,7 +426,39 @@ class PetWorldBackupRestorer(
         return fields
     }
 
-    private fun JSONObject.toPet(): PetEntity {
+    private fun JSONObject.toRoutine(): RoutineEntity {
+        // Even nullable fields are required: dropping the zone would silently change the alert time.
+        require(has("zoneId") && has("source"))
+        return RoutineEntity(
+            id = requiredString("id"),
+            petId = requiredString("petId"),
+            title = requiredString("title"),
+            startDate = requiredString("startDate"),
+            time = requiredString("time"),
+            weekdays = requireNotNull(nullableInt("weekdays")),
+            zoneId = nullableString("zoneId"),
+            paused = requireNotNull(opt("paused") as? Boolean),
+            notify = requireNotNull(opt("notify") as? Boolean),
+            confirmed = requireNotNull(opt("confirmed") as? Boolean),
+            source = nullableString("source"),
+        )
+    }
+
+    private fun JSONObject.toOccurrence(): OccurrenceEntity {
+        require(has("snoozeUntil") && has("notifiedAt"))
+        return OccurrenceEntity(
+            petId = requiredString("petId"),
+            routineId = requiredString("routineId"),
+            scheduledAt = requiredString("scheduledAt"),
+            status = requiredString("status"),
+            title = requiredString("title"),
+            note = requiredString("note"),
+            snoozeUntil = nullableLong("snoozeUntil"),
+            notifiedAt = nullableLong("notifiedAt"),
+        )
+    }
+
+    private fun JSONObject.toPet(schema: Int): PetEntity {
         val rawDate = nullableString("nextVaccinationDate")
         val nextDate = rawDate?.let {
             runCatching { LocalDate.parse(it) }.getOrElse { throw IllegalArgumentException("접종 날짜 오류") }
@@ -402,6 +475,9 @@ class PetWorldBackupRestorer(
             id = requiredString("id"),
             name = requiredString("name"),
             species = requiredString("species"),
+            speciesDetail = if (schema >= 4) requiredString("speciesDetail").also {
+                require(it.length <= 60 && it == it.trim())
+            } else "",
             breed = requiredString("breed"),
             birthday = nullableString("birthday"),
             estimatedAgeYears = nullableInt("estimatedAgeYears"),

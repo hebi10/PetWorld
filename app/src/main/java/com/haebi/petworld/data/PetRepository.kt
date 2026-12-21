@@ -67,6 +67,7 @@ class PetRepository(
                 id = previous?.id ?: UUID.randomUUID().toString(),
                 name = draft.name.trim(),
                 species = draft.species,
+                speciesDetail = draft.speciesDetail.trim(),
                 breed = draft.breed.trim(),
                 birthday = draft.birthday.takeIf { draft.birthMode == BirthMode.EXACT },
                 estimatedAgeYears = if (draft.birthMode == BirthMode.ESTIMATED) {
@@ -85,6 +86,10 @@ class PetRepository(
                 database.withTransaction {
                     if (previous == null) dao.insert(value.toEntity())
                     else check(dao.update(value.toEntity()) == 1) { "수정할 프로필을 찾을 수 없습니다." }
+                    if (previous != null && (previous.species != value.species ||
+                            previous.speciesDetail != value.speciesDetail)) {
+                        database.routineDao().pauseSuggestions(value.id)
+                    }
                     dao.list().map { it.toDomain() }
                 }
             } catch (error: Exception) {
@@ -105,6 +110,14 @@ class PetRepository(
             val snapshot = database.withTransaction {
                 val pet = dao.find(id)?.takeUnless { it.isArchived }
                     ?: error("반려동물 프로필을 찾을 수 없습니다.")
+                if (pet.nextVaccinationDate != checklist.nextVaccinationDate?.toString()) {
+                    database.routineDao().routines().firstOrNull { it.id == vaccineId(id) }?.let {
+                        database.routineDao().putRoutine(it.copy(
+                            startDate = checklist.nextVaccinationDate?.toString() ?: it.startDate,
+                            paused = checklist.nextVaccinationDate == null, confirmed = false, notify = false,
+                        ))
+                    }
+                }
                 check(dao.update(pet.copy(
                     vaccinationHistoryChecked = checklist.vaccinationHistoryChecked,
                     nextVaccinationDate = checklist.nextVaccinationDate?.toString(),
@@ -124,6 +137,7 @@ class PetRepository(
         withContext(NonCancellable) {
             val snapshot = database.withTransaction {
                 val previous = dao.find(id) ?: error("프로필을 찾을 수 없습니다.")
+                if (archived) database.routineDao().disarm(id)
                 check(dao.update(previous.copy(
                     isArchived = archived,
                     updatedAt = System.currentTimeMillis(),

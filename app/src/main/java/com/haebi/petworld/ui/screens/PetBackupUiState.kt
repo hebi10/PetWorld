@@ -31,7 +31,13 @@ internal sealed interface BackupStage {
     data object CheckingBackup : BackupStage
     data class PendingConfirmation(val source: Uri, val fileName: String, val preview: BackupPreview) : BackupStage
     data object Restoring : BackupStage
+    data class Restored(val summary: String) : BackupStage
 }
+
+internal const val MIN_EXPORT_PASSWORD_LENGTH = 8
+
+internal fun exportPasswordReady(password: String, confirmation: String): Boolean =
+    password.length >= MIN_EXPORT_PASSWORD_LENGTH && password == confirmation
 
 internal data class BackupFeedback(
     val message: String,
@@ -56,6 +62,9 @@ class PetBackupUiState(
     private val preferences = ThemePreferences(context)
     internal val lastBackupMillis = preferences.lastBackupMillis
     private var pendingPassword: CharArray? = null
+    // Keep drafts in the ViewModel across rotation, never in persisted Activity state.
+    internal var passwordInput by mutableStateOf("")
+    internal var confirmationInput by mutableStateOf("")
 
     internal var stage: BackupStage by mutableStateOf(BackupStage.Idle)
         private set
@@ -73,6 +82,7 @@ class PetBackupUiState(
             password.fill('\u0000')
             return
         }
+        clearInputs()
         pendingPassword = password
         stage = BackupStage.AwaitingExportDestination
         try {
@@ -143,6 +153,7 @@ class PetBackupUiState(
             password.fill('\u0000')
             return
         }
+        clearInputs()
         stage = BackupStage.CheckingBackup
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -168,28 +179,41 @@ class PetBackupUiState(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 restore(confirmation.source, password, confirmation.preview).getOrThrow()
-                feedback = BackupFeedback("백업 복원이 완료되었습니다. 프로필과 기록을 새로 불러왔습니다.")
+                val data = confirmation.preview
+                val summary = "반려동물 ${data.petNames.size}마리, 생활 기록 ${data.recordCount}건, " +
+                    "돌봄 일정 ${data.routineCount}건을 복원했습니다."
+                stage = BackupStage.Restored(
+                    if (data.routineCount == 0) summary
+                    else "$summary\n\n더보기에서 일정을 검토해 주세요. 기기 알림은 직접 다시 켤 때까지 울리지 않습니다.",
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 feedback = failure.backupFeedback("백업 복원에 실패했습니다. 현재 데이터를 확인해 주세요.")
             } finally {
                 password.fill('\u0000')
-                stage = BackupStage.Idle
+                if (stage == BackupStage.Restoring) stage = BackupStage.Idle
             }
         }
     }
 
     internal fun dismissDialog() {
         when (stage) {
-            BackupStage.ExportPassword, is BackupStage.RestorePassword, is BackupStage.PendingConfirmation -> clear()
+            BackupStage.ExportPassword, is BackupStage.RestorePassword,
+            is BackupStage.PendingConfirmation, is BackupStage.Restored -> clear()
             else -> Unit
         }
     }
 
     fun clear() {
+        clearInputs()
         takePassword()?.fill('\u0000')
         stage = BackupStage.Idle
+    }
+
+    private fun clearInputs() {
+        passwordInput = ""
+        confirmationInput = ""
     }
 
     private fun takePassword(): CharArray? = pendingPassword.also { pendingPassword = null }

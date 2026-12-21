@@ -18,19 +18,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.haebi.petworld.ui.components.PetPrimaryButton
 import com.haebi.petworld.ui.components.PetSecondaryButton
-import com.haebi.petworld.ui.components.PetSurfaceCard
 import com.haebi.petworld.ui.theme.PetSpacing
 import java.time.Instant
 import java.time.ZoneId
@@ -54,9 +52,16 @@ fun PetBackupSection(
         BackupStage.Restoring -> "백업 데이터를 복원하는 중입니다."
         else -> null
     }
-    PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-        Text("데이터 관리", style = MaterialTheme.typography.titleMedium)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(PetSpacing.small),
+    ) {
         if (canExport) {
+            Text(
+                "데이터 관리",
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+            )
             val lastBackup by state.lastBackupMillis.collectAsStateWithLifecycle(initialValue = null)
             Text(
                 lastBackup?.let { millis ->
@@ -78,9 +83,8 @@ fun PetBackupSection(
             enabled = enabled,
             onClick = { state.chooseRestoreFile(onPickRestore) },
         )
-        Text(
-            if (canExport) "프로필·생활 기록·사진·설정을 암호화합니다. 복원 시 현재 데이터를 교체하며 암호를 잊으면 파일을 열 수 없습니다."
-            else "기존 PetWorld 백업 파일과 암호가 있으면 기록을 복원할 수 있습니다.",
+        if (canExport) Text(
+            "프로필, 기록, 사진, 일정과 설정을 암호화합니다. 복원하면 현재 자료가 교체됩니다.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -113,14 +117,20 @@ fun PetBackupDialogs(state: PetBackupUiState, launchExport: (String) -> Unit) {
         BackupStage.ExportPassword -> ExportPasswordDialog(state, launchExport)
         is BackupStage.RestorePassword -> RestorePasswordDialog(state, stage.error)
         is BackupStage.PendingConfirmation -> RestoreConfirmationDialog(state, stage)
+        is BackupStage.Restored -> AlertDialog(
+            onDismissRequest = state::dismissDialog,
+            title = { Text("복원 완료") },
+            text = { Text(stage.summary, modifier = Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = state::dismissDialog) { Text("확인") } },
+        )
         else -> Unit
     }
 }
 
 @Composable
 private fun ExportPasswordDialog(state: PetBackupUiState, launchExport: (String) -> Unit) {
-    var password by remember { mutableStateOf("") }
-    var confirmation by remember { mutableStateOf("") }
+    val password = state.passwordInput
+    val confirmation = state.confirmationInput
     val mismatch = confirmation.isNotEmpty() && password != confirmation
     AlertDialog(
         onDismissRequest = state::dismissDialog,
@@ -130,25 +140,38 @@ private fun ExportPasswordDialog(state: PetBackupUiState, launchExport: (String)
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
             ) {
-                Text("백업 복원에 사용할 암호를 입력하세요. 암호는 기기에 저장되지 않습니다.")
+                Text("PetWorld는 암호를 저장하지 않습니다. 암호를 잊으면 백업을 복원할 수 없습니다.")
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = { state.passwordInput = it },
                     visualTransformation = PasswordVisualTransformation(),
                     label = { Text("암호") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    supportingText = { Text("8자 이상 입력해 주세요.") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                    supportingText = {
+                        Text(
+                            if (password.length < MIN_EXPORT_PASSWORD_LENGTH) "${MIN_EXPORT_PASSWORD_LENGTH}자 이상 입력해 주세요."
+                            else "암호 길이 조건을 충족했습니다.",
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
                 OutlinedTextField(
                     value = confirmation,
-                    onValueChange = { confirmation = it },
+                    onValueChange = { state.confirmationInput = it },
                     visualTransformation = PasswordVisualTransformation(),
                     label = { Text("암호 확인") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                     supportingText = {
-                        Text(if (mismatch) "암호가 일치하지 않습니다." else "암호와 확인 값이 일치해야 합니다.")
+                        Text(
+                            when {
+                                confirmation.isEmpty() -> "같은 암호를 한 번 더 입력해 주세요."
+                                mismatch -> "두 암호가 다릅니다. 다시 확인해 주세요."
+                                else -> "두 암호가 일치합니다."
+                            },
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
                     },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
@@ -158,13 +181,8 @@ private fun ExportPasswordDialog(state: PetBackupUiState, launchExport: (String)
         },
         confirmButton = {
             TextButton(
-                enabled = password.length >= 8 && password == confirmation,
-                onClick = {
-                    val secret = password.toCharArray()
-                    password = ""
-                    confirmation = ""
-                    state.chooseExportDestination(secret, launchExport)
-                },
+                enabled = exportPasswordReady(password, confirmation),
+                onClick = { state.chooseExportDestination(password.toCharArray(), launchExport) },
             ) { Text("저장 위치 선택") }
         },
         dismissButton = { TextButton(onClick = state::dismissDialog) { Text("취소") } },
@@ -173,7 +191,7 @@ private fun ExportPasswordDialog(state: PetBackupUiState, launchExport: (String)
 
 @Composable
 private fun RestorePasswordDialog(state: PetBackupUiState, error: String?) {
-    var password by remember { mutableStateOf("") }
+    val password = state.passwordInput
     AlertDialog(
         onDismissRequest = state::dismissDialog,
         title = { Text("백업 암호 입력") },
@@ -182,28 +200,28 @@ private fun RestorePasswordDialog(state: PetBackupUiState, error: String?) {
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
             ) {
-                Text("선택한 PetWorld 백업 파일의 암호를 입력해 주세요.")
+                Text("백업할 때 설정한 암호를 입력해 주세요. 내용을 확인한 뒤 복원 여부를 결정할 수 있습니다.")
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = { state.passwordInput = it },
                     visualTransformation = PasswordVisualTransformation(),
                     label = { Text("백업 암호") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    isError = error != null,
-                    supportingText = { if (error != null) Text(error) },
+                    isError = error != null && password.isEmpty(),
+                    supportingText = {
+                        if (error != null && password.isEmpty()) Text(
+                            error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    },
                 )
             }
         },
         confirmButton = {
             TextButton(
                 enabled = password.isNotEmpty(),
-                onClick = {
-                    val secret = password.toCharArray()
-                    password = ""
-                    state.checkRestore(secret)
-                },
+                onClick = { state.checkRestore(password.toCharArray()) },
             ) { Text("백업 내용 확인") }
         },
         dismissButton = { TextButton(onClick = state::dismissDialog) { Text("취소") } },
@@ -227,13 +245,31 @@ private fun RestoreConfirmationDialog(state: PetBackupUiState, stage: BackupStag
                 verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
             ) {
                 item {
-                    Text("현재 프로필·생활 기록·사진 연결·화면 설정이 백업 내용으로 교체됩니다.",
+                    Text("기존 자료와 화면 설정이 백업 내용으로 교체됩니다. 이 작업은 되돌릴 수 없습니다.",
                         color = MaterialTheme.colorScheme.error)
                 }
-                item { Text("현재 기기 · 반려동물 ${preview.currentPetCount}마리 · 생활 기록 ${preview.currentRecordCount}건") }
-                item { Text("백업 파일 · 반려동물 ${preview.petNames.size}마리 · 생활 기록 ${preview.recordCount}건") }
-                item { Text("백업 생성일 · $createdAt") }
-                item { Text(stage.fileName) }
+                item {
+                    Text(stage.fileName, style = MaterialTheme.typography.titleMedium)
+                    Text("백업 생성일 · $createdAt", style = MaterialTheme.typography.bodyMedium)
+                }
+                item {
+                    Text("현재 기기 → 복원 후", modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium)
+                }
+                item { Text("반려동물  ${preview.currentPetCount}마리 → ${preview.petNames.size}마리") }
+                item { Text("보관 중  ${preview.currentArchivedPetCount}마리 → ${preview.archivedPetCount}마리") }
+                item { Text("생활 기록  ${preview.currentRecordCount}건 → ${preview.recordCount}건") }
+                item { Text("사진  ${preview.currentPhotoCount}장 → ${preview.photoCount}장") }
+                item { Text("접종일  ${preview.currentVaccinationCount}건 → ${preview.vaccinationCount}건") }
+                item { Text("돌봄 일정  ${preview.currentRoutineCount}건 → ${preview.routineCount}건") }
+                item { Text("회차 이력  ${preview.currentOccurrenceCount}건 → ${preview.occurrenceCount}건") }
+                if (preview.routineCount > 0) {
+                    item { Text("복원한 일정은 이 기기에서 알림을 다시 켜야 알려드립니다.") }
+                }
+                if (preview.petNames.isNotEmpty()) {
+                    item { Text("복원할 반려동물", modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium) }
+                }
                 items(preview.petNames) { name -> Text(name) }
             }
         },

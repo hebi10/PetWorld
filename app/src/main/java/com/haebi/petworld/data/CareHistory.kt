@@ -30,7 +30,11 @@ data class CareHistoryRequest(
         copy(limit = other.limit) == other
 }
 
-data class CareHistoryPage(val entries: List<CareEntity>, val totalCount: Int)
+data class CareHistoryPage(
+    val entries: List<CareEntity>,
+    val totalCount: Int,
+    val hasAnyRecords: Boolean = totalCount > 0,
+)
 
 /**
  * Keep Room's existing schema and the recorded timezone's date semantics.
@@ -49,8 +53,14 @@ internal class CareHistoryReader(private val database: PetWorldDatabase) {
         val type = request.type?.name
         val firstDay = request.firstDay
         val lastDay = request.lastDay
+        // Only an empty filtered page needs a second count. Keep both reads in this transaction.
+        suspend fun page(entries: List<CareEntity>, count: Int) = CareHistoryPage(
+            entries, count,
+            hasAnyRecords = count > 0 || ((type != null || firstDay != null) &&
+                dao.countHistory(request.petId, null) > 0),
+        )
         if (firstDay == null || lastDay == null) {
-            return@withTransaction CareHistoryPage(
+            return@withTransaction page(
                 dao.historyFirst(request.petId, type, request.limit),
                 dao.countHistory(request.petId, type),
             )
@@ -74,6 +84,6 @@ internal class CareHistoryReader(private val database: PetWorldDatabase) {
         val recordsById = ids.chunked(200).flatMap { chunk ->
             dao.historyByIds(request.petId, chunk)
         }.associateBy { it.id }
-        CareHistoryPage(ids.map { recordsById.getValue(it) }, count)
+        page(ids.map { recordsById.getValue(it) }, count)
     }
 }

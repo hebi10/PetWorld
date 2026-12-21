@@ -46,6 +46,7 @@ data class PetEntity(
     @ColumnInfo(name = "first_checkup_booked", defaultValue = "0") val firstCheckupBooked: Boolean = false,
     @ColumnInfo(name = "clinic_name", defaultValue = "''") val clinicName: String = "",
     @ColumnInfo(name = "clinic_phone", defaultValue = "''") val clinicPhone: String = "",
+    @ColumnInfo(name = "species_detail", defaultValue = "''") val speciesDetail: String = "",
 )
 
 @Entity(
@@ -245,14 +246,25 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE pets ADD COLUMN species_detail TEXT NOT NULL DEFAULT ''")
+        createRoutineTables(db)
+    }
+}
+
 @Database(
-    entities = [PetEntity::class, CareEntity::class],
-    version = 3,
+    entities = [
+        PetEntity::class, CareEntity::class, RoutineEntity::class,
+        OccurrenceEntity::class, HiddenSuggestionEntity::class,
+    ],
+    version = 4,
     exportSchema = false,
 )
 abstract class PetWorldDatabase : RoomDatabase() {
     abstract fun petDao(): PetDao
     abstract fun careDao(): CareDao
+    abstract fun routineDao(): RoutineDao
 
     companion object {
         private const val DATABASE_NAME = "petworld_profiles.db"
@@ -265,7 +277,7 @@ abstract class PetWorldDatabase : RoomDatabase() {
                     PetWorldDatabase::class.java,
                     DATABASE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

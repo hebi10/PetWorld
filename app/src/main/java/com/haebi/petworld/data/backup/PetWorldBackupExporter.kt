@@ -3,11 +3,13 @@ package com.haebi.petworld.data.backup
 import android.content.Context
 import android.net.Uri
 import android.util.JsonWriter
-import androidx.room.withTransaction
 import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.room.CareEntity
+import com.haebi.petworld.data.room.OccurrenceEntity
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
+import com.haebi.petworld.data.room.RoutineEntity
+import com.haebi.petworld.data.validateRoutineData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -25,7 +27,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-internal const val BACKUP_SCHEMA_VERSION = 3
+internal const val BACKUP_SCHEMA_VERSION = 4
 
 /**
  * Creates a password-encrypted logical Room snapshot with referenced photos and settings.
@@ -53,9 +55,10 @@ class PetWorldBackupExporter(
     internal suspend fun exportUnderGate(output: OutputStream, password: CharArray) = withContext(Dispatchers.IO) {
         require(password.isNotEmpty()) { "백업 암호를 입력해 주세요." }
 
-        val (pets, entries) = database.withTransaction {
-            database.petDao().list() to database.careDao().listAll()
-        }
+        val rows = database.readBackupRows()
+        val (pets, entries) = rows
+        require(pets.all { it.speciesDetail == it.speciesDetail.trim() && it.speciesDetail.length <= 60 })
+        validateRoutineData(pets, rows.routines, rows.occurrences, rows.hidden)
         val themeMode = preferences.themeMode.first().name
         val selectedPetId = preferences.selectedPetId.first()?.takeIf { selected ->
             pets.any { it.id == selected }
@@ -83,7 +86,7 @@ class PetWorldBackupExporter(
             val pipedInput = PipedInputStream(64 * 1024)
             val producer = async(Dispatchers.IO) {
                 PipedOutputStream(pipedInput).use { pipe ->
-                    writeArchive(pipe, pets, entries, themeMode, selectedPetId, photos)
+                    writeArchive(pipe, rows, themeMode, selectedPetId, photos)
                 }
             }
             try {
@@ -98,8 +101,7 @@ class PetWorldBackupExporter(
 
     private fun writeArchive(
         output: OutputStream,
-        pets: List<PetEntity>,
-        entries: List<CareEntity>,
+        rows: BackupRows,
         themeMode: String,
         selectedPetId: String?,
         photos: List<Pair<String, File>>,
@@ -137,10 +139,21 @@ class PetWorldBackupExporter(
                 writer.beginObject()
                 writer.name("schemaVersion").value(BACKUP_SCHEMA_VERSION.toLong())
                 writer.name("pets").beginArray()
-                pets.forEach { writer.writeFields(petJson(it)) }
+                rows.pets.forEach { writer.writeFields(petJson(it)) }
                 writer.endArray()
                 writer.name("careEntries").beginArray()
-                entries.forEach { writer.writeFields(careJson(it)) }
+                rows.entries.forEach { writer.writeFields(careJson(it)) }
+                writer.endArray()
+                writer.name("routines").beginArray()
+                rows.routines.forEach { writer.writeFields(routineJson(it)) }
+                writer.endArray()
+                writer.name("occurrences").beginArray()
+                rows.occurrences.forEach { writer.writeFields(occurrenceJson(it)) }
+                writer.endArray()
+                writer.name("hiddenSuggestions").beginArray()
+                rows.hidden.forEach {
+                    writer.writeFields(JSONObject().put("petId", it.petId).put("source", it.source))
+                }
                 writer.endArray()
                 writer.name("settings").beginObject()
                 writer.name("themeMode").value(themeMode)
@@ -184,10 +197,36 @@ class PetWorldBackupExporter(
         put(key, value ?: JSONObject.NULL)
     }
 
+    private fun routineJson(value: RoutineEntity): JSONObject = JSONObject().apply {
+        putValue("id", value.id)
+        putValue("petId", value.petId)
+        putValue("title", value.title)
+        putValue("startDate", value.startDate)
+        putValue("time", value.time)
+        putValue("weekdays", value.weekdays)
+        putValue("zoneId", value.zoneId)
+        putValue("paused", value.paused)
+        putValue("notify", value.notify)
+        putValue("confirmed", value.confirmed)
+        putValue("source", value.source)
+    }
+
+    private fun occurrenceJson(value: OccurrenceEntity): JSONObject = JSONObject().apply {
+        putValue("petId", value.petId)
+        putValue("routineId", value.routineId)
+        putValue("scheduledAt", value.scheduledAt)
+        putValue("status", value.status)
+        putValue("title", value.title)
+        putValue("note", value.note)
+        putValue("snoozeUntil", value.snoozeUntil)
+        putValue("notifiedAt", value.notifiedAt)
+    }
+
     private fun petJson(value: PetEntity): JSONObject = JSONObject().apply {
             putValue("id", value.id)
             putValue("name", value.name)
             putValue("species", value.species)
+            putValue("speciesDetail", value.speciesDetail)
             putValue("breed", value.breed)
             putValue("birthday", value.birthday)
             putValue("estimatedAgeYears", value.estimatedAgeYears)

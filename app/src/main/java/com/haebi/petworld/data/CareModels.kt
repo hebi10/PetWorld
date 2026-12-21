@@ -44,11 +44,34 @@ data class CareDraft(
     val stoolCondition: StoolCondition? = null,
 )
 
-private fun scaled(raw: String, factor: Int): Long? = runCatching {
-    BigDecimal(raw.trim())
-        .multiply(BigDecimal.valueOf(factor.toLong()))
-        .longValueExact()
-}.getOrNull()
+// Keep a single overflow character so a pasted quantity can never save as its valid prefix.
+private const val MAX_NUMBER_LENGTH = 20
+internal fun careNumberInput(raw: String): String = raw.take(MAX_NUMBER_LENGTH + 1)
+
+private fun scaled(raw: String, factor: Int): Long? {
+    if (raw.isBlank() || raw.length > MAX_NUMBER_LENGTH) return null
+    return runCatching {
+        BigDecimal(raw.trim())
+            .multiply(BigDecimal.valueOf(factor.toLong()))
+            .longValueExact()
+    }.getOrNull()
+}
+
+internal fun isConfirmedNoIntake(raw: String): Boolean = scaled(raw, 1_000) == 0L
+
+private fun weightGrams(raw: String, unit: WeightUnit): Long? =
+    scaled(raw, if (unit == WeightUnit.KG) 1_000 else 1)?.takeIf { it in 1L..1_000_000L }
+
+internal fun CareEntity.weightUnit(): WeightUnit =
+    weightInputUnit?.let { WeightUnit.valueOf(it) } ?: WeightUnit.KG
+
+private fun weightNumber(grams: Long, unit: WeightUnit) =
+    if (unit == WeightUnit.G) grams.toString() else milliText(grams)
+
+internal fun weightText(grams: Long, unit: WeightUnit): String = weightNumber(grams, unit) + unit.label
+
+internal fun convertedWeightInput(raw: String, from: WeightUnit, to: WeightUnit): String? =
+    if (raw.isBlank() || from == to) raw else weightGrams(raw, from)?.let { weightNumber(it, to) }
 
 internal enum class FoodPortionError(val message: String) {
     PROVIDED_AMOUNT("제공량을 올바르게 입력해 주세요."),
@@ -83,17 +106,14 @@ object CareValidation {
                 else if (scaled(draft.amount, 1) !in 0L..100_000L) "음수량을 0mL 이상으로 입력해 주세요."
                 else null
             }
-            CareType.ELIMINATION -> if (draft.amount.toIntOrNull() !in 1..100) {
+            CareType.ELIMINATION -> if (draft.amount.length > MAX_NUMBER_LENGTH || draft.amount.toIntOrNull() !in 1..100) {
                 "횟수를 1~100회 사이로 입력해 주세요."
             } else null
-            CareType.ACTIVITY -> if (draft.amount.toIntOrNull() !in 1..1_440) {
+            CareType.ACTIVITY -> if (draft.amount.length > MAX_NUMBER_LENGTH || draft.amount.toIntOrNull() !in 1..1_440) {
                 "활동 시간을 1~1,440분 사이로 입력해 주세요."
             } else null
-            CareType.WEIGHT -> {
-                val grams = scaled(draft.amount, if (draft.weightUnit == WeightUnit.KG) 1_000 else 1)
-                if (grams == null || grams !in 1..1_000_000L) "체중을 올바르게 입력해 주세요."
-                else null
-            }
+            CareType.WEIGHT -> if (weightGrams(draft.amount, draft.weightUnit) == null)
+                "체중을 올바르게 입력해 주세요." else null
         }
     }
 }
@@ -123,8 +143,7 @@ fun CareDraft.toEntity(
         eliminationCount = if (type == CareType.ELIMINATION) amount.toInt() else null,
         activityKind = if (type == CareType.ACTIVITY) activityKind.name else null,
         activityMinutes = if (type == CareType.ACTIVITY) amount.toInt() else null,
-        weightGrams = if (type == CareType.WEIGHT) scaled(amount,
-            if (weightUnit == WeightUnit.KG) 1_000 else 1) else null,
+        weightGrams = if (type == CareType.WEIGHT) weightGrams(amount, weightUnit) else null,
         weightInputUnit = if (type == CareType.WEIGHT) weightUnit.name else null,
         note = note.trim(),
         photoFile = if (type == CareType.ELIMINATION) photoFile else null,
@@ -136,15 +155,13 @@ fun CareDraft.toEntity(
 
 fun CareEntity.toDraft(): CareDraft {
     val kind = CareType.valueOf(type)
-    val weight = weightInputUnit?.let { WeightUnit.valueOf(it) } ?: WeightUnit.KG
+    val weight = weightUnit()
     val amountText = when (kind) {
         CareType.FOOD -> foodServedMilli?.let { milliText(it) }.orEmpty()
         CareType.WATER -> waterMl?.toString().orEmpty()
         CareType.ELIMINATION -> eliminationCount?.toString().orEmpty()
         CareType.ACTIVITY -> activityMinutes?.toString().orEmpty()
-        CareType.WEIGHT -> weightGrams?.let {
-            if (weight == WeightUnit.KG) milliText(it) else it.toString()
-        }.orEmpty()
+        CareType.WEIGHT -> weightGrams?.let { weightNumber(it, weight) }.orEmpty()
     }
     return CareDraft(
         id = id, petId = petId, type = kind,
@@ -179,9 +196,10 @@ private fun CareEntity.observedStoolCondition(): StoolCondition? =
 fun CareEntity.displayValue(): String = when (CareType.valueOf(type)) {
     CareType.FOOD -> {
         val unit = foodUnit?.let { PortionUnit.valueOf(it).label }.orEmpty()
+        val served = foodServedMilli?.let { "${milliText(it)}$unit" } ?: "미측정"
         val consumed = foodConsumedMilli?.let { "${milliText(it)}$unit" } ?: "미측정"
         val product = foodProductName?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-        "${foodKind?.let { FoodKind.valueOf(it).label } ?: "식사"}$product · 제공 ${milliText(foodServedMilli ?: 0)}$unit · 섭취 $consumed"
+        "${foodKind?.let { FoodKind.valueOf(it).label } ?: "식사"}$product · 제공 $served · 섭취 $consumed"
     }
     CareType.WATER -> waterMl?.let { "${it}mL" } ?: "음수 미측정"
     CareType.ELIMINATION -> {
@@ -189,12 +207,11 @@ fun CareEntity.displayValue(): String = when (CareType.valueOf(type)) {
         val count = eliminationCount?.let { "${it}회" } ?: "횟수 미기록"
         listOfNotNull("$kind $count", observedStoolCondition()?.label).joinToString(" · ")
     }
-    CareType.ACTIVITY -> "${activityKind?.let { ActivityKind.valueOf(it).label } ?: "활동"} ${activityMinutes ?: 0}분"
-    CareType.WEIGHT -> {
-        val unit = weightInputUnit?.let { WeightUnit.valueOf(it) } ?: WeightUnit.KG
-        val value = weightGrams ?: 0
-        if (unit == WeightUnit.KG) "${milliText(value)}kg" else "${value}g"
+    CareType.ACTIVITY -> {
+        val kind = activityKind?.let { ActivityKind.valueOf(it).label } ?: "활동"
+        activityMinutes?.let { "$kind ${it}분" } ?: "$kind 시간 미측정"
     }
+    CareType.WEIGHT -> weightGrams?.let { weightText(it, weightUnit()) } ?: "체중 미측정"
 }
 
 internal fun latestCareByType(records: List<CareEntity>, petId: String): Map<String, CareEntity> =
@@ -210,13 +227,14 @@ fun summarizeCare(type: CareType, records: List<CareEntity>): String {
             val sums = items.groupBy { it.foodUnit ?: "G" }
                 .map { (unit, entries) ->
                     val label = if (unit == "ML") "mL" else "g"
-                    val served = entries.sumOf { it.foodServedMilli ?: 0L }
+                    val amounts = entries.mapNotNull { it.foodServedMilli }
+                    val served = if (amounts.isEmpty()) "미측정" else "${milliText(amounts.sum())}$label"
                     val measured = entries.mapNotNull { it.foodConsumedMilli }
                     val unknown = entries.size - measured.size
                     val consumed = if (measured.isEmpty()) "섭취 미측정"
                         else "섭취 ${milliText(measured.sum())}$label" +
                             if (unknown > 0) " (미측정 ${unknown}건)" else ""
-                    "제공 ${milliText(served)}$label · $consumed"
+                    "제공 $served · $consumed"
                 }
             sums.joinToString(" / ")
         }
@@ -232,7 +250,14 @@ fun summarizeCare(type: CareType, records: List<CareEntity>): String {
             val counts = items.filter { it.eliminationKind == kind.name }.mapNotNull { it.eliminationCount }
             if (counts.isEmpty()) "${kind.label} 기록 없음" else "${kind.label} ${counts.sumOf { it.toLong() }}회"
         }
-        CareType.ACTIVITY -> "${items.sumOf { it.activityMinutes ?: 0 }}분"
+        CareType.ACTIVITY -> {
+            val minutes = items.mapNotNull { it.activityMinutes }
+            val unknown = items.size - minutes.size
+            listOfNotNull(
+                if (minutes.isNotEmpty()) "${minutes.sumOf { it.toLong() }}분" else null,
+                if (unknown > 0) "미측정 ${unknown}건" else null,
+            ).joinToString(" · ")
+        }
         CareType.WEIGHT -> items.maxByOrNull { it.occurredAt }?.displayValue() ?: "기록 없음"
     }
 }
