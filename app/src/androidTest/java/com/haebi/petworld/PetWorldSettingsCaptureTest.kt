@@ -131,14 +131,17 @@ class PetWorldSettingsCaptureTest {
     }
 
     private fun dismissLauncherAnr(): Boolean {
-        // The emulator launcher can raise another ANR after the app is already visible.
-        if (!device.hasObject(By.pkg("android").textContains("Pixel Launcher"))) return false
-        val wait = device.findObject(By.pkg("android").text("Wait")) ?: return false
         try {
-            wait.click()
+            if (!device.hasObject(By.pkg("android").textContains("Pixel Launcher isn't responding"))) {
+                return false
+            }
+            val close = device.findObject(By.pkg("android").res("android", "aerr_close"))
+                ?: device.findObject(By.pkg("android").text("Close app"))
+                ?: return false
+            close.click()
             device.waitForIdle()
         } catch (_: androidx.test.uiautomator.StaleObjectException) {
-            // The launcher dialog closed on its own. Re-read the foreground window.
+            // The emulator's launcher dialog can close while it is being inspected.
         }
         return true
     }
@@ -188,13 +191,17 @@ class PetWorldSettingsCaptureTest {
     private fun capture(folder: File, name: String) {
         device.waitForIdle()
         Thread.sleep(350)
-        dismissLauncherAnr()
-        if (device.currentPackageName != context.packageName) {
-            failWithScreen("UI-04 캡처 시 앱이 전면에 없습니다: $name")
-        }
         val file = File(folder, "$name.png")
-        check(device.takeScreenshot(file) && file.length() > 10_000) {
-            "UI-04 캡처 실패: $name"
+        repeat(8) {
+            dismissLauncherAnr()
+            if (device.currentPackageName == context.packageName) {
+                check(device.takeScreenshot(file) && file.length() > 10_000) {
+                    "UI-04 캡처 실패: $name"
+                }
+                if (!dismissLauncherAnr() && device.currentPackageName == context.packageName) return
+            }
+            Thread.sleep(400)
         }
+        failWithScreen("UI-04 캡처 시 앱이 전면에 없습니다: $name")
     }
 }
