@@ -304,7 +304,7 @@ class PetWorldScreenCaptureTest {
             mustSee("120mL")
             ensureVisible("2024-03-10 12:05")
             tap("홈으로")
-            mustSee("나비의 하루")
+            ensureVisible("나비의 하루")
 
             tap("건강")
             ensureVisible("접종·병원")
@@ -314,7 +314,7 @@ class PetWorldScreenCaptureTest {
             ensureVisible("나비 동물병원 · 02-123-4567")
             ensureVisible("병원 전화 앱 열기")
             tap("홈")
-            mustSee("나비의 하루")
+            ensureVisible("나비의 하루")
             assertVaccinationHistoryChecked(false)
             tap("접종 이력 확인")
             runBlocking {
