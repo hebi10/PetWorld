@@ -36,10 +36,11 @@ class PetWorldSettingsCaptureTest {
                 ActivityScenario.launch(MainActivity::class.java).use {
                     seen("나비의 하루")
                     tap("더보기")
-                    seen("데이터 관리")
                     seen("등록 2개")
                     seen("프로필 관리")
                     seen("반려동물 추가")
+                    seen("일정과 알림")
+                    seen("데이터 관리")
                     seen("암호화 백업 생성")
                     seen("백업 파일 복원")
                     capture(folder, "S30-settings-compact")
@@ -51,7 +52,7 @@ class PetWorldSettingsCaptureTest {
                     seen("활성 프로필 (2)")
                     capture(folder, "S16-manager-compact")
 
-                    tap("영구 삭제")
+                    tap("삭제 내용 확인")
                     seen("프로필을 삭제하시겠습니까?")
                     capture(folder, "S33-delete-first")
                     tap("계속")
@@ -121,15 +122,16 @@ class PetWorldSettingsCaptureTest {
     }
 
     private fun seen(text: String) {
-        repeat(12) {
+        repeat(12) { attempt ->
             dismissLauncherAnr()
             if (device.wait(Until.findObject(By.textContains(text)), 1_000) != null) return
+            if (attempt >= 2) scroll(attempt < 7)
         }
         failWithScreen("UI-04 화면에 해당 문구가 없습니다: $text")
     }
 
     private fun tap(text: String) {
-        repeat(6) {
+        repeat(8) { attempt ->
             dismissLauncherAnr()
             val target = device.wait(Until.findObject(By.text(text)), 3_000)
             if (target != null) {
@@ -142,10 +144,16 @@ class PetWorldSettingsCaptureTest {
                 }
             }
             if (dismissLauncherAnr()) return@repeat
-            device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4,
-                device.displayWidth / 2, device.displayHeight / 4, 16)
+            scroll(attempt < 4)
         }
         failWithScreen("UI-04 버튼 클릭 실패: $text")
+    }
+
+    private fun scroll(down: Boolean) {
+        val x = device.displayWidth / 2
+        val a = device.displayHeight / 3
+        val b = device.displayHeight * 2 / 3
+        device.swipe(x, if (down) b else a, x, if (down) a else b, 20)
     }
 
     private fun capture(folder: File, name: String) {

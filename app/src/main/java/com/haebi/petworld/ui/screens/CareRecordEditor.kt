@@ -13,16 +13,19 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -31,6 +34,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
@@ -60,6 +65,10 @@ import com.haebi.petworld.data.PetPhotoStore
 import com.haebi.petworld.data.PortionUnit
 import com.haebi.petworld.data.StoolCondition
 import com.haebi.petworld.data.WeightUnit
+import com.haebi.petworld.data.careNumberInput
+import com.haebi.petworld.data.convertedWeightInput
+import com.haebi.petworld.data.displayValue
+import com.haebi.petworld.data.isConfirmedNoIntake
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.toDraft
 import com.haebi.petworld.ui.components.PetPrimaryButton
@@ -74,9 +83,11 @@ private fun <T> ChoiceRow(
     selected: T,
     options: List<T>,
     text: (T) -> String,
+    enabled: Boolean,
     onSelect: (T) -> Unit,
 ) {
-    PetFormOptions(title = label, selected = selected, options = options, label = text, onSelect = onSelect)
+    PetFormOptions(title = label, selected = selected, options = options, label = text,
+        enabled = enabled, onSelect = onSelect)
 }
 
 @Composable
@@ -93,6 +104,7 @@ private fun CareFormTextField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
+    enabled: Boolean,
     keyboardType: KeyboardType = KeyboardType.Text,
     supportingText: String? = null,
     singleLine: Boolean = true,
@@ -105,6 +117,7 @@ private fun CareFormTextField(
     val keyboardController = LocalSoftwareKeyboardController.current
     OutlinedTextField(
         value = value,
+        enabled = enabled,
         onValueChange = onValueChange,
         label = { Text(label) },
         keyboardOptions = KeyboardOptions(
@@ -137,6 +150,7 @@ private fun FoodPortionFields(
     onConsumedChange: (String) -> Unit,
     issue: FoodPortionError?,
     validationAttempt: Int,
+    enabled: Boolean,
 ) {
     val providedFocus = remember { FocusRequester() }
     val consumedFocus = remember { FocusRequester() }
@@ -157,8 +171,9 @@ private fun FoodPortionFields(
     val providedField: @Composable (Modifier) -> Unit = { modifier ->
         CareFormTextField(
             value = served,
+            enabled = enabled,
             onValueChange = onServedChange,
-            label = "제공량 (${unit.label})",
+            label = "제공량 (${unit.label}) · 필수",
             keyboardType = KeyboardType.Decimal,
             suffixText = unit.label,
             isError = providedHasError,
@@ -168,8 +183,9 @@ private fun FoodPortionFields(
     val consumedField: @Composable (Modifier) -> Unit = { modifier ->
         CareFormTextField(
             value = consumed,
+            enabled = enabled,
             onValueChange = onConsumedChange,
-            label = "섭취량 (${unit.label})",
+            label = "섭취량 (${unit.label}) · 선택",
             keyboardType = KeyboardType.Decimal,
             suffixText = unit.label,
             isError = issue != null && !providedHasError,
@@ -180,7 +196,7 @@ private fun FoodPortionFields(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(PetSpacing.small),
     ) {
-        ChoiceRow("단위", unit, PortionUnit.entries, { it.label }, onUnitChange)
+        ChoiceRow("단위", unit, PortionUnit.entries, { it.label }, enabled, onUnitChange)
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val stacked = maxWidth < 360.dp || LocalDensity.current.fontScale >= 1.3f
             if (stacked) {
@@ -198,8 +214,20 @@ private fun FoodPortionFields(
                 }
             }
         }
+        val noIntake = isConfirmedNoIntake(consumed)
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget)
+                .toggleable(value = noIntake, enabled = enabled, role = Role.Checkbox) { checked ->
+                    onConsumedChange(if (checked) "0" else "")
+                },
+            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = noIntake, onCheckedChange = null, enabled = enabled)
+            Text("안 먹음 (0${unit.label})", style = MaterialTheme.typography.bodyLarge)
+        }
         Text(
-            "제공량은 필수, 섭취량은 선택입니다. 미측정은 빈칸, 확인된 미섭취는 0으로 입력합니다.",
+            "섭취량을 모르면 비워 두세요. 단위를 바꾸면 두 값을 다시 입력해야 합니다.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -215,13 +243,16 @@ fun CareRecordEditor(
     onSave: suspend (CareDraft) -> Result<CareEntity>,
     onSaved: (CareEntity) -> Unit,
     onBack: () -> Unit,
+    targetLabel: String = pet.name,
 ) {
+    val startedAt = rememberSaveable(pet.id, type, existing?.id) { System.currentTimeMillis() }
+    val startedZone = rememberSaveable(pet.id, type, existing?.id) { ZoneId.systemDefault().id }
     val original = remember(pet.id, type, existing?.id) {
         existing?.toDraft() ?: CareDraft(
             petId = pet.id,
             type = type,
-            occurredAt = System.currentTimeMillis(),
-            timezoneId = ZoneId.systemDefault().id,
+            occurredAt = startedAt,
+            timezoneId = startedZone,
             amount = if (type == CareType.ELIMINATION) "1" else "",
         )
     }
@@ -327,23 +358,33 @@ fun CareRecordEditor(
             ) {
                 Text(
                     "${pet.name} · ${type.label} ${if (existing == null) "기록" else "수정"}",
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.titleLarge,
                 )
                 TextButton(onClick = ::dismiss, enabled = !saving) { Text("닫기") }
             }
 
+            if (existing != null) {
+                Text(
+                    "수정 전 · ${existing.displayValue()}\n${existing.displayDateTime()}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             CareFormFields {
                 when (type) {
                     CareType.FOOD -> {
-                        ChoiceRow("종류", foodKind, FoodKind.entries, { it.label }) { foodKind = it }
+                        ChoiceRow("종류", foodKind, FoodKind.entries, { it.label }, !saving) { foodKind = it }
                         CareFormTextField(
                             value = foodProductName,
+                            enabled = !saving,
                             onValueChange = { foodProductName = it.take(101) },
                             label = "제품명 (선택)",
                         )
                         FoodPortionFields(
                             unit = foodUnit,
+                            enabled = !saving,
                             served = amount,
                             consumed = consumed,
                             issue = foodPortionError,
@@ -356,19 +397,20 @@ fun CareRecordEditor(
                                     clearPortionError()
                                 }
                             },
-                            onServedChange = { amount = it.take(20); clearPortionError() },
-                            onConsumedChange = { consumed = it.take(20); clearPortionError() },
+                            onServedChange = { amount = careNumberInput(it); clearPortionError() },
+                            onConsumedChange = { consumed = careNumberInput(it); clearPortionError() },
                         )
                     }
                     CareType.WATER -> {
                         ChoiceRow("섭취량 측정 여부", measured, listOf(true, false),
-                            { if (it) "측정됨" else "미측정" }) { measured = it }
+                            { if (it) "측정됨" else "미측정" }, !saving) { measured = it; error = null }
                         if (measured) {
                             CareFormTextField(
                                 value = amount,
-                                onValueChange = { amount = it.take(10) },
+                                enabled = !saving,
+                                onValueChange = { amount = careNumberInput(it) },
                                 label = "음수량 (mL) · 필수",
-                                supportingText = "직접 확인한 0mL는 미측정과 구분됩니다.",
+                                supportingText = "마신 양만 입력하세요. 마시지 않은 것을 확인했다면 0mL입니다.",
                                 keyboardType = KeyboardType.Number,
                                 suffixText = "mL",
                             )
@@ -381,13 +423,14 @@ fun CareRecordEditor(
                         }
                     }
                     CareType.ELIMINATION -> {
-                        ChoiceRow("종류", eliminationKind, EliminationKind.entries, { it.label }) { kind ->
+                        ChoiceRow("종류", eliminationKind, EliminationKind.entries, { it.label }, !saving) { kind ->
                             eliminationKind = kind
                             if (kind != EliminationKind.STOOL) stoolCondition = null
                         }
                         CareFormTextField(
                             value = amount,
-                            onValueChange = { amount = it.take(3) },
+                            enabled = !saving,
+                            onValueChange = { amount = careNumberInput(it) },
                             label = "횟수 (회)",
                             keyboardType = KeyboardType.Number,
                             suffixText = "회",
@@ -409,6 +452,7 @@ fun CareRecordEditor(
                         }
                         CareEliminationPhotoField(
                             photoStore = photoStore,
+                            enabled = !saving,
                             photoFile = existing?.photoFile,
                             previewUri = photoUri,
                             removePhoto = removePhoto,
@@ -422,22 +466,33 @@ fun CareRecordEditor(
                     }
                     CareType.ACTIVITY -> {
                         ChoiceRow("활동", activityKind, ActivityKind.entries,
-                            { it.label }) { activityKind = it }
+                            { it.label }, !saving) { activityKind = it }
                         CareFormTextField(
                             value = amount,
-                            onValueChange = { amount = it.take(4) },
+                            enabled = !saving,
+                            onValueChange = { amount = careNumberInput(it) },
                             label = "지속시간 (분)",
                             keyboardType = KeyboardType.Number,
                             suffixText = "분",
                         )
                     }
                     CareType.WEIGHT -> {
-                        ChoiceRow("단위", weightUnit, WeightUnit.entries,
-                            { it.label }) { if (weightUnit != it) { amount = ""; weightUnit = it } }
+                        ChoiceRow("단위", weightUnit, WeightUnit.entries, { it.label }, !saving) { unit ->
+                            val converted = convertedWeightInput(amount, weightUnit, unit)
+                            if (converted == null) {
+                                error = "단위를 바꾸려면 현재 값을 1g 단위로 입력하거나 비워 주세요."
+                            } else {
+                                amount = converted
+                                weightUnit = unit
+                                error = null
+                            }
+                        }
                         CareFormTextField(
                             value = amount,
-                            onValueChange = { amount = it.take(20) },
+                            enabled = !saving,
+                            onValueChange = { amount = careNumberInput(it); error = null },
                             label = "체중 (${weightUnit.label})",
+                            supportingText = "단위를 바꿔도 같은 체중으로 변환됩니다. 1g부터 기록할 수 있습니다.",
                             keyboardType = KeyboardType.Decimal,
                             suffixText = weightUnit.label,
                         )
@@ -446,21 +501,18 @@ fun CareRecordEditor(
             }
             CareObservationDateTime(
                 occurredAt = occurredAt,
+                enabled = !saving,
                 zone = zone,
                 onOccurredAtChange = { occurredAt = it },
             )
             CareFormTextField(
                 value = note,
+                enabled = !saving,
                 onValueChange = { note = it.take(2_001) },
                 label = "관찰 메모 (선택)",
                 singleLine = false,
                 minLines = 2,
                 maxLines = 6,
-            )
-            Text(
-                "기록은 ${pet.name}에게만 저장됩니다. 날짜·양·메모는 나중에 수정할 수 있습니다.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
             )
         }
         Column(
@@ -478,7 +530,7 @@ fun CareRecordEditor(
                     style = MaterialTheme.typography.bodyMedium)
             }
             Text(
-                "저장 대상 · ${pet.name}",
+                "저장 대상 · $targetLabel",
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -487,6 +539,7 @@ fun CareRecordEditor(
                 label = if (saving) "저장 중..." else if (existing == null) "기록 저장" else "변경 저장",
                 enabled = !saving, modifier = Modifier.fillMaxWidth(),
                 onClick = {
+                    if (saving) return@PetPrimaryButton
                     val issue = CareValidation.error(draft)
                     if (issue != null) {
                         error = issue

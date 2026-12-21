@@ -48,6 +48,62 @@ class CareStatisticsScreenTest {
         assertEquals(single, summary.latest)
         assertEquals(4_250L, summary.minimumGrams)
         assertEquals(4_250L, summary.maximumGrams)
+        assertEquals(1, summary.measuredDays)
+        assertEquals(0, empty.measuredDays)
+        val dates = LocalDate.of(2026, 11, 5)..LocalDate.of(2026, 11, 11)
+        assertTrue(weightChartPoints(summary, dates).isEmpty())
+        assertTrue(weightChartPoints(empty, dates).isEmpty())
+    }
+
+    @Test fun twoRecentDaysUseTheLastTwoDatesOfTheSelectedPeriod() {
+        val today = LocalDate.of(2026, 11, 11)
+        val yesterday = record(CareType.WEIGHT, "0.025", now - 86_400_000L)
+        val current = record(CareType.WEIGHT, "0.026", now)
+        val records = listOf(current, yesterday)
+        val month = requireNotNull(CareRange.THIRTY.dates(records, today))
+        val week = requireNotNull(CareRange.SEVEN.dates(records, today))
+        assertEquals(LocalDate.of(2026, 10, 13)..today, month)
+        assertEquals(LocalDate.of(2026, 11, 5)..today, week)
+        val trend = weightTrendData(records)
+        val points = weightChartPoints(trend, month)
+        assertEquals(2, trend.measuredDays)
+        assertEquals(listOf(25L, 26L), points.map { it.grams })
+        assertEquals(28f / 29f, points.first().fraction, 0.00001f)
+        assertEquals(1f, points.last().fraction, 0f)
+        assertTrue(points.last().joinsPrevious)
+        assertEquals(5f / 6f, weightChartPoints(trend, week).first().fraction, 0.00001f)
+    }
+
+    @Test fun repeatedMeasurementsKeepTheirDayAndNeverJoinAcrossMissingDays() {
+        val today = LocalDate.of(2026, 11, 11)
+        val first = record(CareType.WEIGHT, "4", now - 3 * 86_400_000L)
+        val morning = record(CareType.WEIGHT, "4.2", now - 3_600_000L)
+        val evening = record(CareType.WEIGHT, "4.3", now)
+        val records = listOf(evening, first, morning)
+        val trend = weightTrendData(records)
+        assertEquals(2, trend.measuredDays)
+        assertEquals(3, trend.entries.size)
+        val points = weightChartPoints(trend, requireNotNull(CareRange.SEVEN.dates(records, today)))
+        assertEquals(listOf(0.5f, 1f, 1f), points.map { it.fraction })
+        assertTrue(points.none { it.joinsPrevious })
+        val sameDay = weightTrendData(listOf(evening, morning))
+        assertEquals(1, sameDay.measuredDays)
+        assertEquals(listOf(0.5f, 0.5f), weightChartPoints(sameDay, today..today).map { it.fraction })
+    }
+
+    @Test fun entireHistoryUsesObservationDatesAcrossZonesAndIncludesOtherRecords() {
+        val today = LocalDate.of(2026, 11, 11)
+        val instant = Instant.parse("2026-11-09T23:30:00Z").toEpochMilli()
+        val seoul = record(CareType.WEIGHT, "4.5", instant)
+        val utc = seoul.copy(id = "utc", timezoneId = "UTC")
+        val water = record(CareType.WATER, "0", now)
+        val records = listOf(seoul, utc, water)
+        val range = requireNotNull(CareRange.ALL.dates(records, today))
+        assertEquals(LocalDate.of(2026, 11, 9)..today, range)
+        assertNull(CareRange.ALL.dates(emptyList(), today))
+        val trend = weightTrendData(records)
+        assertEquals(2, trend.measuredDays)
+        assertEquals(listOf(0f, 0.5f), weightChartPoints(trend, range).map { it.fraction })
     }
 
     @Test fun axisDatesUseRecordedTimezone() {

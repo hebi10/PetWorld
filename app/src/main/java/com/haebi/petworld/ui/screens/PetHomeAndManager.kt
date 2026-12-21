@@ -48,6 +48,9 @@ import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.PetPhotoStore
 import com.haebi.petworld.data.PetProfile
 import com.haebi.petworld.data.ageLabel
+import com.haebi.petworld.data.identity
+import com.haebi.petworld.data.kind
+import com.haebi.petworld.data.displayValue
 import com.haebi.petworld.ui.components.PetAvatar
 import com.haebi.petworld.ui.components.PetEmptyState
 import com.haebi.petworld.ui.components.PetIcon
@@ -83,6 +86,12 @@ private fun homeRecordTimeLabel(record: CareEntity, today: LocalDate): String {
 fun PetHomeScreen(
     selected: PetProfile,
     records: List<CareEntity>,
+    all: Boolean,
+    profiles: List<PetProfile>,
+    recent: List<CareEntity>,
+    schedule: @Composable () -> Unit,
+    onAddType: (CareType) -> Unit,
+    onOpenRecent: (CareEntity) -> Unit,
     onEdit: () -> Unit,
     onQuickAdd: () -> Unit,
     onViewRecord: (String) -> Unit,
@@ -94,22 +103,43 @@ fun PetHomeScreen(
     val petRecords = remember(records, selected.id) { records.filter { it.petId == selected.id } }
     val todayRecords = remember(petRecords, today) { petRecords.filter { it.localDate() == today } }
     val latestByType = remember(petRecords, selected.id) { latestCareByType(petRecords, selected.id) }
-    val mainContent: @Composable () -> Unit = {
-        PetHomeIntro(selected, today, onEdit)
-        PetHomeDailySummary(today, todayRecords, latestByType, onQuickAdd, onViewType, onViewRecord)
-        if (!expandedLayout && petRecords.isNotEmpty()) {
-            PetHomeRecentRecords(petRecords, onViewRecord)
-        }
-        val checklist = selected.adoptionChecklist
-        val completed = checklist.vaccinationHistoryChecked && checklist.firstCheckupBooked &&
-            checklist.clinicPhone.isNotBlank()
-        var expanded by remember(selected.id, completed) { mutableStateOf(!completed) }
-        if (completed) {
-            TextButton(onClick = { expanded = !expanded }) {
-                Text(if (expanded) "입양 체크리스트 접기" else "완료한 입양 체크리스트 보기")
+    val recentSection: @Composable () -> Unit = {
+        if (all) {
+            Text("최근 기록", style = MaterialTheme.typography.titleLarge)
+            if (recent.isEmpty()) Text("아직 입력한 기록이 없습니다")
+            recent.forEach { record ->
+                profiles.find { it.id == record.petId }?.let { pet ->
+                    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { onOpenRecent(record) }.padding(vertical = PetSpacing.small)) {
+                        Text("${pet.identity(profiles)} · ${homeRecordTimeLabel(record, today)}",
+                            style = MaterialTheme.typography.bodyMedium)
+                        Text("${CareType.valueOf(record.type).label} · ${record.displayValue()}",
+                            style = MaterialTheme.typography.titleMedium)
+                    }
+                    HorizontalDivider()
+                }
             }
+        } else PetHomeRecentRecords(petRecords, onViewRecord)
+    }
+    val mainContent: @Composable () -> Unit = {
+        if (all) Text("모두의 하루", style = MaterialTheme.typography.headlineMedium)
+        else PetHomeIntro(selected, today, onEdit)
+        schedule()
+        QuickActions(onQuickAdd, onAddType)
+        if (!expandedLayout) recentSection()
+        if (!all) {
+            PetHomeDailySummary(today, todayRecords, latestByType, onViewType, onViewRecord)
+            val checklist = selected.adoptionChecklist
+            val completed = checklist.vaccinationHistoryChecked && checklist.firstCheckupBooked &&
+                checklist.clinicPhone.isNotBlank()
+            var expanded by remember(selected.id, completed) { mutableStateOf(!completed) }
+            if (completed) {
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "입양 체크리스트 접기" else "완료한 입양 체크리스트 보기")
+                }
+            }
+            if (expanded) PetAdoptionChecklistCard(selected.id, checklist, onSaveChecklist)
         }
-        if (expanded) PetAdoptionChecklistCard(selected.id, checklist, onSaveChecklist)
     }
 
     if (expandedLayout) {
@@ -125,12 +155,12 @@ fun PetHomeScreen(
                 mainContent()
             }
             Column(modifier = Modifier.weight(1f)) {
-                PetHomeRecentRecords(petRecords, onViewRecord)
+                recentSection()
             }
         }
     } else {
         mainContent()
-        if (petRecords.isEmpty()) PetHomeRecentRecords(petRecords, onViewRecord)
+
     }
 }
 
@@ -164,7 +194,7 @@ private fun PetHomeIntro(
 
             val profileSummary = listOfNotNull(
                 today.format(homeDayFormat),
-                selected.species.label,
+                selected.kind,
                 selected.breed.takeIf { it.isNotBlank() },
                 if (selected.birthday != null || selected.estimatedAgeYears != null)
                     selected.ageLabel(today) else null,
@@ -194,29 +224,11 @@ private fun PetHomeDailySummary(
     today: LocalDate,
     todayRecords: List<CareEntity>,
     latestByType: Map<String, CareEntity>,
-    onQuickAdd: () -> Unit,
     onViewType: (CareType) -> Unit,
     onViewRecord: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            if (maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.3f) {
-                Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-                    TodayCareHeading()
-                    PetPrimaryButton("빠른 기록 추가", onQuickAdd, Modifier.fillMaxWidth())
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-                ) {
-                    TodayCareHeading(Modifier.weight(1f))
-                    PetPrimaryButton("빠른 기록 추가", onQuickAdd)
-                }
-            }
-        }
-
+        Text("오늘의 기록 요약", style = MaterialTheme.typography.titleLarge)
         val types = listOf(
             CareType.FOOD to PetIcons.Food,
             CareType.WATER to PetIcons.Water,
@@ -318,12 +330,35 @@ private fun TodayCareItem(
 }
 
 @Composable
-private fun TodayCareHeading(modifier: Modifier = Modifier) {
-    Text(
-        "오늘의 돌봄",
-        modifier = modifier.semantics { heading() },
-        style = MaterialTheme.typography.titleLarge,
-    )
+private fun QuickActions(onQuickAdd: () -> Unit, add: (CareType) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
+        TextButton(onClick = onQuickAdd) {
+            Text("빠른 기록 추가", style = MaterialTheme.typography.titleMedium)
+            Icon(PetIcons.Chevron, contentDescription = null)
+        }
+        val icons = listOf(CareType.FOOD to PetIcons.Food, CareType.WATER to PetIcons.Water,
+            CareType.ELIMINATION to PetIcons.Elimination, CareType.ACTIVITY to PetIcons.Activity,
+            CareType.WEIGHT to PetIcons.Weight)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val count = if (maxWidth < 300.dp || LocalDensity.current.fontScale >= 1.3f) 3 else 5
+            Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                icons.chunked(count).forEach { group ->
+                    Row {
+                        group.forEach { (type, icon) ->
+                            Column(Modifier.weight(1f).heightIn(min = 56.dp)
+                                .clickable(role = Role.Button, onClickLabel = "${type.label} 기록 추가") { add(type) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                PetIcon(icon, contentDescription = null)
+                                Text(type.label, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        repeat(count - group.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -358,6 +393,7 @@ fun PetSwitcherSheet(
     onAdd: () -> Unit,
     onManage: () -> Unit,
     onDismiss: () -> Unit,
+    onAll: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -376,6 +412,11 @@ fun PetSwitcherSheet(
                     style = MaterialTheme.typography.titleLarge)
                 TextButton(onClick = onDismiss) { Text("닫기") }
             }
+            if (onAll != null) {
+                TextButton(onClick = onAll, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (selectedId == null) "전체 · 선택됨" else "전체")
+                }
+            }
             profiles.forEach { pet ->
                 Row(
                     modifier = Modifier.fillMaxWidth()
@@ -388,7 +429,7 @@ fun PetSwitcherSheet(
                     PetAvatar(photoStore, pet.name, pet.photoFile, size = 44.dp)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(pet.name, style = MaterialTheme.typography.bodyLarge)
-                        Text(pet.species.label, style = MaterialTheme.typography.bodyMedium,
+                        Text(pet.identity(profiles).removePrefix("${pet.name} · "), style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (selectedId == pet.id) {
@@ -414,6 +455,7 @@ fun PetManagerScreen(
     onArchivedChange: suspend (String, Boolean) -> Result<Unit>,
     onDelete: suspend (String) -> Result<Unit>,
     recordCounts: Map<String, Int>,
+    scheduleCounts: Map<String, Int>,
     recordsLoaded: Boolean,
     onBack: () -> Unit,
 ) {
@@ -454,6 +496,8 @@ fun PetManagerScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        Text("보관하면 일정과 알림이 멈춰요. 보관을 해제한 뒤에는 알림을 다시 확인해 주세요.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val groups = listOf(
             false to profiles.filterNot { it.isArchived },
             true to profiles.filter { it.isArchived },
@@ -487,7 +531,7 @@ fun PetManagerScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                "${pet.species.label} · ${if (pet.isArchived) "보관됨" else "사용 중"}",
+                                "${pet.identity(profiles).removePrefix("${pet.name} · ")} · ${if (pet.isArchived) "보관됨" else "사용 중"}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -526,13 +570,13 @@ fun PetManagerScreen(
                             },
                         )
                         TextButton(
-                            modifier = Modifier.semantics { contentDescription = "${pet.name} 프로필 영구 삭제" },
+                            modifier = Modifier.semantics { contentDescription = "${pet.name} 삭제 내용 확인" },
                             enabled = pendingId == null && recordsLoaded,
                             onClick = {
                                 deletePet = pet
                                 deleteStage = 1
                             },
-                        ) { Text("영구 삭제", color = MaterialTheme.colorScheme.error) }
+                        ) { Text("삭제 내용 확인") }
                     }
                     if (!recordsLoaded) {
                         Text(
@@ -556,7 +600,7 @@ fun PetManagerScreen(
             text = {
                 Text(
                     if (deleteStage == 1)
-                        "${target.name}의 프로필, 사진 및 연결된 기록 ${recordCounts[target.id] ?: 0}건이 함께 영구 삭제됩니다."
+                        "${target.identity(profiles)}의 프로필, 사진, 일정 ${scheduleCounts[target.id] ?: 0}건 및 연결된 기록 ${recordCounts[target.id] ?: 0}건이 함께 영구 삭제됩니다. 기록을 남기려면 취소한 후 보관해 주세요."
                     else "${target.name}의 기록 ${recordCounts[target.id] ?: 0}건을 포함한 모든 데이터를 삭제합니다. 복구할 수 없습니다."
                 )
             },

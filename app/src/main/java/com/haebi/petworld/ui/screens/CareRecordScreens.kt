@@ -4,9 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,10 +14,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import kotlin.math.floor
 import kotlin.math.log10
@@ -32,6 +36,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -46,7 +51,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.geometry.Offset
@@ -61,7 +65,9 @@ import com.haebi.petworld.data.CareHistoryRequest
 import com.haebi.petworld.data.CareType
 import com.haebi.petworld.data.displayValue
 import com.haebi.petworld.data.localDate
-import com.haebi.petworld.data.milliText
+import com.haebi.petworld.data.WeightUnit
+import com.haebi.petworld.data.weightText
+import com.haebi.petworld.data.weightUnit
 import com.haebi.petworld.data.summarizeCare
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.PetPhotoStore
@@ -87,14 +93,29 @@ enum class CareRange(val label: String) {
     TODAY("오늘"), SEVEN("7일"), THIRTY("30일"), ALL("전체")
 }
 
+private fun CareRange.firstDay(today: LocalDate): LocalDate? = when (this) {
+    CareRange.TODAY -> today
+    CareRange.SEVEN -> today.minusDays(6)
+    CareRange.THIRTY -> today.minusDays(29)
+    CareRange.ALL -> null
+}
+
 fun CareRange.accepts(record: CareEntity, today: LocalDate = LocalDate.now()): Boolean {
-    val date = record.localDate()
-    return when (this) {
-        CareRange.TODAY -> date == today
-        CareRange.SEVEN -> date >= today.minusDays(6) && date <= today
-        CareRange.THIRTY -> date >= today.minusDays(29) && date <= today
-        CareRange.ALL -> true
+    val first = firstDay(today) ?: return true
+    return record.localDate() in first..today
+}
+
+internal fun CareRange.dates(records: List<CareEntity>, today: LocalDate): ClosedRange<LocalDate>? {
+    firstDay(today)?.let { return it..today }
+    // Entire history spans every kind of observation, in each entry's original time zone.
+    var first = records.firstOrNull()?.localDate() ?: return null
+    var last = first
+    records.forEach { record ->
+        val day = record.localDate()
+        first = minOf(first, day)
+        last = maxOf(last, day)
     }
+    return first..last
 }
 
 internal fun filterCareRecords(
@@ -108,6 +129,13 @@ internal fun filterCareRecords(
 
 internal fun CareEntity.displayRecordZone(): ZoneId =
     runCatching { ZoneId.of(timezoneId) }.getOrDefault(ZoneId.systemDefault())
+
+internal fun CareEntity.observationZoneLabel(): String {
+    val local = Instant.ofEpochMilli(occurredAt).atZone(displayRecordZone())
+    val name = local.format(DateTimeFormatter.ofPattern("zzzz", Locale.KOREAN))
+    val offset = if (local.offset.totalSeconds == 0) "UTC" else "UTC${local.offset.id}"
+    return listOf(name, offset, timezoneId).distinct().joinToString(" · ")
+}
 
 internal fun CareEntity.displayRecordTime(instantMillis: Long): String {
     return Instant.ofEpochMilli(instantMillis).atZone(displayRecordZone())
@@ -144,12 +172,7 @@ fun CareRecordList(
         mutableStateOf(CARE_HISTORY_PAGE_SIZE)
     }
     var retry by remember { mutableStateOf(0) }
-    val firstDay = when (selectedRange) {
-        CareRange.TODAY -> today
-        CareRange.SEVEN -> today.minusDays(6)
-        CareRange.THIRTY -> today.minusDays(29)
-        CareRange.ALL -> null
-    }
+    val firstDay = selectedRange.firstDay(today)
     val request = CareHistoryRequest(petId, selectedType, firstDay, firstDay?.let { today }, limit)
     val historyFlow = remember(request, retry) {
         observeHistory(request).map<CareHistoryPage, HistoryLoadState> {
@@ -188,7 +211,7 @@ fun CareRecordList(
                 Text(
                     "${petName}의 생활 기록",
                     style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).semantics { heading() },
                 )
                 PetPrimaryButton(label = "기록 추가", onClick = onAdd)
             }
@@ -226,16 +249,28 @@ fun CareRecordList(
             item(key = "record-count") {
                 Text(
                     "기록 ${page.totalCount}건",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (page.entries.isEmpty()) {
                 item(key = "record-empty") {
-                    PetEmptyState(
-                        title = "해당 기간에 기록이 없습니다",
-                        detail = "기간 또는 종류를 변경하거나 새로운 기록을 추가해 주세요.",
-                    )
+                    if (page.hasAnyRecords) {
+                        PetEmptyState(
+                            title = "선택한 조건에 맞는 기록이 없습니다",
+                            detail = "기간이나 유형을 바꿔 보세요.",
+                        )
+                        PetSecondaryButton(label = "필터 초기화", onClick = {
+                            onTypeChange(null)
+                            onRangeChange(CareRange.ALL)
+                        })
+                    } else {
+                        PetEmptyState(
+                            title = "아직 관찰 기록이 없습니다",
+                            detail = "기록 추가에서 직접 관찰한 내용을 남겨 보세요.",
+                        )
+                    }
                 }
             } else {
                 // Keep each heading inside its first row so paging indices and scroll keys stay stable.
@@ -243,8 +278,9 @@ fun CareRecordList(
                     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
                         if (startsRecordDay(page.entries, index)) {
                             Text(record.localDate().format(historyDay),
-                                modifier = Modifier.semantics { heading() },
-                                style = MaterialTheme.typography.titleSmall)
+                                modifier = Modifier.padding(top = PetSpacing.small).semantics { heading() },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         CareRecordCompactRow(record = record, onClick = { onView(record.id) })
                     }
@@ -305,6 +341,12 @@ private fun <T> RecordFilterPicker(
                     .verticalScroll(rememberScrollState())
                     .selectableGroup(),
             ) {
+                Text(
+                    "선택하면 바로 적용됩니다.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = PetSpacing.small),
+                )
                 options.forEachIndexed { index, option ->
                     val isSelected = option == selected
                     Row(
@@ -353,54 +395,62 @@ internal fun startsRecordDay(entries: List<CareEntity>, index: Int): Boolean =
     index == 0 || entries[index - 1].localDate() != entries[index].localDate()
 
 @Composable
-private fun CareRecordCompactRow(record: CareEntity, onClick: () -> Unit) {
+private fun CareTypeIcon(type: CareType) {
+    val icon = when (type) {
+        CareType.FOOD -> PetIcons.Food
+        CareType.WATER -> PetIcons.Water
+        CareType.ELIMINATION -> PetIcons.Elimination
+        CareType.ACTIVITY -> PetIcons.Activity
+        CareType.WEIGHT -> PetIcons.Weight
+    }
+    PetIcon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+}
+
+@Composable
+private fun CareRecordCompactRow(
+    record: CareEntity,
+    onClick: () -> Unit,
+    showDate: Boolean = false,
+) {
     val type = CareType.valueOf(record.type)
-    androidx.compose.material3.Surface(
-        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick),
-        shape = androidx.compose.ui.graphics.RectangleShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp, MaterialTheme.colorScheme.outlineVariant
-        ),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
+    val time = if (showDate) record.displayDateTime() else record.historyClock()
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClickLabel = "${type.label} 기록 상세 보기", onClick = onClick)
+            .heightIn(min = PetSpacing.minTouchTarget)
+            .padding(vertical = PetSpacing.small),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth()
-                .heightIn(min = PetSpacing.minTouchTarget)
-                .padding(horizontal = PetSpacing.medium, vertical = PetSpacing.small),
-            verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
-        ) {
+        val stacked = showDate || maxWidth < 280.dp || LocalDensity.current.fontScale >= 1.3f
+        Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
-                Text(type.label, style = MaterialTheme.typography.labelLarge)
+                CareTypeIcon(type)
+                Text(type.label, style = MaterialTheme.typography.labelLarge,
+                    modifier = if (stacked) Modifier else Modifier.width(36.dp))
+                if (!stacked) {
+                    Text(record.displayValue(), style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f))
+                }
                 if (record.photoFile != null) {
                     PetIcon(PetIcons.Attachment, contentDescription = "사진 첨부", modifier = Modifier.size(18.dp))
                 }
                 Text(
-                    record.historyClock(),
-                    style = MaterialTheme.typography.labelMedium,
+                    time, style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                    maxLines = 1,
+                    textAlign = TextAlign.End,
+                    modifier = if (stacked) Modifier.weight(1f) else Modifier,
                 )
             }
-            Text(
-                record.displayValue(),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
+            if (stacked) Text(record.displayValue(), style = MaterialTheme.typography.bodyLarge)
             if (record.note.isNotBlank()) {
                 Text(
-                    record.note,
-                    style = MaterialTheme.typography.labelMedium,
+                    record.note, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
@@ -410,28 +460,7 @@ private fun CareRecordCompactRow(record: CareEntity, onClick: () -> Unit) {
 
 @Composable
 fun CareRecordRow(record: CareEntity, onClick: () -> Unit) {
-    val type = CareType.valueOf(record.type)
-    PetSurfaceCard(
-        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-            Text(type.label, style = MaterialTheme.typography.labelLarge)
-            Text(
-                record.displayDateTime(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Text(record.displayValue(), style = MaterialTheme.typography.bodyLarge)
-        if (record.note.isNotBlank()) {
-            Text(
-                record.note,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-            )
-        }
-    }
+    CareRecordCompactRow(record, onClick, showDate = true)
 }
 
 @Composable
@@ -450,7 +479,8 @@ fun CareRecordDetail(
     var error by remember(record.petId, record.id, record.updatedAt) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val type = CareType.valueOf(record.type)
-    Text("${petName}의 ${type.label} 기록", style = MaterialTheme.typography.headlineMedium)
+    Text("${petName}의 ${type.label} 기록", style = MaterialTheme.typography.headlineMedium,
+        modifier = Modifier.semantics { heading() })
     PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Text(
             if (type == CareType.WATER) "음수량" else "기록 값",
@@ -463,14 +493,11 @@ fun CareRecordDetail(
                 else MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.SemiBold,
         )
-    }
-    PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         RecordMetadataField("발생 시각", record.displayDateTime())
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        RecordMetadataField("시간대", record.displayRecordZone().id)
+        RecordMetadataField("시간대", record.observationZoneLabel())
     }
     if (record.photoFile != null || record.note.isNotBlank()) {
-        PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
             if (record.photoFile != null) {
                 Text("관찰 사진", style = MaterialTheme.typography.labelLarge)
                 ObservationPhoto(photoStore, record.photoFile, "${petName}의 ${type.label} 관찰 사진")
@@ -484,9 +511,8 @@ fun CareRecordDetail(
             }
         }
     }
-    PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
         RecordMetadataField("작성 시각", record.displayRecordTime(record.createdAt))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         RecordMetadataField(
             "수정 시각",
             if (record.hasBeenEdited()) record.displayRecordTime(record.updatedAt)
@@ -502,7 +528,7 @@ fun CareRecordDetail(
         onClick = onEdit, modifier = Modifier.fillMaxWidth(),
     )
     PetSecondaryButton(
-        label = "기록 삭제", enabled = !deleting,
+        label = "삭제 내용 확인", enabled = !deleting,
         onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth(),
     )
     PetSecondaryButton(label = backLabel, onClick = onBack,
@@ -540,7 +566,7 @@ fun CareRecordDetail(
                         }
                     }
                     HorizontalDivider()
-                    Text("삭제한 기록은 복구할 수 없으며, 홈 집계에서도 제외됩니다.")
+                    Text("삭제한 기록은 복구할 수 없으며 홈과 통계에서 제외됩니다. 돌봄 완료 이력은 유지됩니다.")
                 }
             },
             confirmButton = {
@@ -550,6 +576,7 @@ fun CareRecordDetail(
                     enabled = !deleting,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     onClick = {
+                        if (deleting) return@OutlinedButton
                         deleting = true
                         scope.launch {
                             onDelete(record.id, record.petId).fold(
@@ -562,7 +589,7 @@ fun CareRecordDetail(
                             confirmDelete = false
                         }
                     },
-                ) { Text(if (deleting) "삭제 중" else "삭제") }
+                ) { Text(if (deleting) "삭제 중" else "영구 삭제") }
             },
             dismissButton = {
                 PetSecondaryButton(label = "취소", onClick = { confirmDelete = false }, enabled = !deleting)
@@ -583,7 +610,9 @@ internal data class WeightTrendData(
     val latest: CareEntity?,
     val minimumGrams: Long?,
     val maximumGrams: Long?,
-)
+) {
+    val measuredDays: Int by lazy { entries.mapTo(mutableSetOf()) { it.localDate() }.size }
+}
 
 internal fun weightTrendData(records: List<CareEntity>): WeightTrendData {
     val measured = records.filter {
@@ -602,8 +631,33 @@ internal fun weightTrendData(records: List<CareEntity>): WeightTrendData {
 }
 
 internal fun weightAxisDate(record: CareEntity, includeYear: Boolean = false): String {
+    return axisDate(record.localDate(), includeYear)
+}
+
+private fun axisDate(date: LocalDate, includeYear: Boolean): String {
     val pattern = if (includeYear) "yyyy.M.d" else "M/d"
-    return record.localDate().format(DateTimeFormatter.ofPattern(pattern, Locale.KOREAN))
+    return date.format(DateTimeFormatter.ofPattern(pattern, Locale.KOREAN))
+}
+
+internal data class WeightPoint(val grams: Long, val fraction: Float, val joinsPrevious: Boolean)
+
+internal fun weightChartPoints(
+    trend: WeightTrendData,
+    dates: ClosedRange<LocalDate>,
+): List<WeightPoint> {
+    if (trend.entries.size < 2) return emptyList()
+    val start = dates.start.toEpochDay()
+    val span = dates.endInclusive.toEpochDay() - start
+    // A change of time zone can put observations in a different calendar order.
+    val readings = trend.entries.map { it.localDate().toEpochDay() to requireNotNull(it.weightGrams) }
+        .sortedBy { it.first }
+    return readings.mapIndexed { index, (day, grams) ->
+        WeightPoint(
+            grams,
+            fraction = if (span == 0L) 0.5f else (day - start).toFloat() / span,
+            joinsPrevious = index > 0 && day - readings[index - 1].first == 1L,
+        )
+    }
 }
 
 @Composable
@@ -616,121 +670,105 @@ fun CareStatisticsScreen(
     today: LocalDate = LocalDate.now(),
 ) {
     val selected = remember(records, period, today) { records.filter { period.accepts(it, today) } }
-    val weights = weightTrendData(selected)
+    val dates = remember(selected, period, today) { period.dates(selected, today) }
+    val weights = remember(selected) { weightTrendData(selected) }
     val summaryTypes = CareType.entries.filter { it != CareType.WEIGHT }
-    val twoColumns = !expandedLayout && LocalConfiguration.current.screenWidthDp >= 360 &&
-        LocalDensity.current.fontScale < 1.3f
 
-    Text("${petName}의 기록 통계", style = MaterialTheme.typography.headlineLarge)
+    Text("${petName}의 기록 통계", style = MaterialTheme.typography.headlineLarge,
+        modifier = Modifier.semantics { heading() })
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
     ) {
         listOf(CareRange.SEVEN, CareRange.THIRTY, CareRange.ALL).forEach { range ->
+            val active = period == range
             FilterChip(
-                selected = period == range,
+                modifier = Modifier.weight(1f).heightIn(min = PetSpacing.minTouchTarget),
+                selected = active,
                 onClick = { onPeriodChange(range) },
                 label = { Text(range.label) },
+                shape = RectangleShape,
+                leadingIcon = if (active) {
+                    {
+                        PetIcon(PetIcons.Done, contentDescription = null, modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onPrimary)
+                    }
+                } else null,
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
             )
         }
     }
 
     val weightSection: @Composable () -> Unit = {
         PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-            Text("체중 변화", style = MaterialTheme.typography.titleLarge)
+            Text("체중 변화", style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() })
+            if (dates != null) {
+                val days = dates.endInclusive.toEpochDay() - dates.start.toEpochDay() + 1
+                val periodLabel = if (days == 1L) axisDate(dates.start, true)
+                    else "${axisDate(dates.start, true)} ~ ${axisDate(dates.endInclusive, true)}"
+                Text(periodLabel, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "${days}일 중 ${weights.measuredDays}일 측정 · ${weights.entries.size}건",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             val latest = weights.latest
-            if (latest == null) {
+            if (latest == null || dates == null) {
                 Text(
                     "선택한 기간에 체중 기록이 없습니다.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(
-                    "체중 추이는 측정값 2개 이상부터 표시됩니다.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             } else {
-                Text(
-                    "최근 측정 ${milliText(latest.weightGrams!!)}kg",
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                Text(
-                    "${latest.displayDateTime()} · 측정 ${weights.entries.size}건",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                val unit = latest.weightUnit()
+                Text("최근 측정 ${latest.displayValue()}", style = MaterialTheme.typography.titleLarge)
+                Text(latest.displayDateTime(), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (weights.entries.size >= 2) {
                     val first = weights.entries.first()
+                    val firstDate = weightAxisDate(first, includeYear = dates.start.year != dates.endInclusive.year)
                     val startGrams = requireNotNull(first.weightGrams)
                     val change = requireNotNull(latest.weightGrams) - startGrams
-                    val crossesYear = first.localDate().year != latest.localDate().year
+                    val delta = (if (change > 0) "+" else "") + weightText(change, unit)
                     Text(
-                        "기간 첫 측정 ${milliText(startGrams)}kg 대비 ${formatWeightDifference(change)}",
+                        "기간 첫 측정($firstDate) ${weightText(startGrams, unit)} 대비 $delta",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    WeightTrend(weights.entries)
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            weightAxisDate(first, includeYear = crossesYear),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            weightAxisDate(latest, includeYear = crossesYear),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                } else {
                     Text(
-                        "체중 추이는 측정값 2개 이상부터 표시됩니다.",
+                        "최저 ${weightText(weights.minimumGrams!!, unit)} · 최고 ${weightText(weights.maximumGrams!!, unit)}",
                         style = MaterialTheme.typography.bodyMedium,
+                    )
+                    WeightTrend(weights, dates, unit)
+                    Text(
+                        if (weights.measuredDays < weights.entries.size)
+                            "같은 날 여러 번 잰 값은 한 날짜에 표시합니다."
+                        else "체중을 잰 날에만 점을 표시합니다.",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    "최저 ${milliText(weights.minimumGrams!!)}kg · 최고 ${milliText(weights.maximumGrams!!)}kg",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
             }
         }
     }
 
     val summarySection: @Composable () -> Unit = {
-        Text("생활 기록 요약", style = MaterialTheme.typography.titleLarge)
-        if (twoColumns) {
-            summaryTypes.chunked(2).forEach { pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-                ) {
-                    pair.forEach { type ->
-                        CareStatisticsSummaryCard(
-                            type = type,
-                            records = selected,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        } else {
+        Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+            Text("생활 기록 요약", style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() })
             summaryTypes.forEach { type ->
-                CareStatisticsSummaryCard(
-                    type = type,
-                    records = selected,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                CareStatisticsSummaryRow(type, selected)
             }
+            Text(
+                "미측정값과 기록이 없는 날짜는 0으로 계산하지 않습니다. 입력된 자료의 요약이며 건강 진단이 아닙니다.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        Text(
-            "미측정값과 기록이 없는 날짜는 0으로 계산하지 않습니다. 입력된 자료의 요약이며 건강 진단이 아닙니다.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 
     if (expandedLayout) {
@@ -748,19 +786,28 @@ fun CareStatisticsScreen(
 }
 
 @Composable
-private fun CareStatisticsSummaryCard(
-    type: CareType,
-    records: List<CareEntity>,
-    modifier: Modifier,
-) {
-    PetSurfaceCard(modifier = modifier) {
-        Text(type.label, style = MaterialTheme.typography.titleMedium)
-        Text(summarizeCare(type, records), style = MaterialTheme.typography.bodyMedium)
-        Text(
-            "${records.count { it.type == type.name }}건의 기록",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+private fun CareStatisticsSummaryRow(type: CareType, records: List<CareEntity>) {
+    val count = remember(type, records) { records.count { it.type == type.name } }
+    val value = remember(type, records) { summarizeCare(type, records) }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        val stacked = maxWidth < 280.dp || LocalDensity.current.fontScale >= 1.3f
+        Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = PetSpacing.small),
+                horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CareTypeIcon(type)
+                Text(type.label, style = MaterialTheme.typography.labelLarge)
+                Text("${count}건", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!stacked) {
+                    Text(value, style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+                }
+            }
+            if (stacked) Text(value, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
@@ -781,29 +828,32 @@ internal fun weightChartScale(lowest: Long, highest: Long): WeightChartScale {
 }
 
 @Composable
-private fun WeightTrend(weights: List<CareEntity>) {
-    val first = weights.first()
-    val last = weights.last()
-    val lowest = weights.minOf { it.weightGrams!! }
-    val highest = weights.maxOf { it.weightGrams!! }
-    val scale = weightChartScale(lowest, highest)
+private fun WeightTrend(trend: WeightTrendData, dates: ClosedRange<LocalDate>, unit: WeightUnit) {
+    val points = remember(trend, dates) { weightChartPoints(trend, dates) }
+    val scale = weightChartScale(requireNotNull(trend.minimumGrams), requireNotNull(trend.maximumGrams))
     val span = (scale.top - scale.bottom).toDouble()
-    val timeSpan = last.occurredAt - first.occurredAt
     val lineColor = MaterialTheme.colorScheme.onSurface
     val gridColor = MaterialTheme.colorScheme.outlineVariant
     val dotColor = MaterialTheme.colorScheme.surface
     val labelStyle = MaterialTheme.typography.labelMedium
     val labelInset = with(LocalDensity.current) { labelStyle.lineHeight.toDp() / 2 }
-    val chartHeight = if (LocalDensity.current.fontScale >= 1.3f) 144.dp else 120.dp
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-        verticalAlignment = Alignment.Top) {
+    val chartHeight = maxOf(120.dp, labelInset * 12)
+    val first = dates.start
+    val last = dates.endInclusive
+    val days = last.toEpochDay() - first.toEpochDay()
+    val crossesYear = first.year != last.year
+    val description = if (days == 0L) "하루에 측정한 체중 ${points.size}건"
+        else "체중 그래프. ${trend.measuredDays}일에 측정한 ${points.size}건, 연속한 측정일만 연결됩니다."
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
         Column(modifier = Modifier.height(chartHeight), verticalArrangement = Arrangement.SpaceBetween) {
             scale.ticks.forEach { value ->
-                Text("${milliText(value)}kg", style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(weightText(value, unit), style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Column(modifier = Modifier.weight(1f)) {
-            Canvas(modifier = Modifier.fillMaxWidth().height(chartHeight)) {
+            Canvas(modifier = Modifier.fillMaxWidth().height(chartHeight).semantics {
+                contentDescription = description
+            }) {
                 val xInset = 5.dp.toPx()
                 val yInset = labelInset.toPx()
                 val plotWidth = (size.width - 2 * xInset).coerceAtLeast(1f)
@@ -813,18 +863,25 @@ private fun WeightTrend(weights: List<CareEntity>) {
                     drawLine(gridColor, Offset(xInset, y), Offset(xInset + plotWidth, y), strokeWidth = 1.dp.toPx())
                 }
                 drawLine(gridColor, Offset(xInset, yInset), Offset(xInset, yInset + plotHeight), strokeWidth = 1.dp.toPx())
-                val vertices = weights.mapIndexed { index, record ->
-                    val fraction = if (timeSpan > 0L) ((record.occurredAt - first.occurredAt).toDouble() / timeSpan).toFloat()
-                        else index.toFloat() / (weights.size - 1)
-                    Offset(xInset + fraction.coerceIn(0f, 1f) * plotWidth,
-                        yInset + plotHeight * (1 - ((record.weightGrams!! - scale.bottom) / span).toFloat().coerceIn(0f, 1f)))
+                var previous = Offset.Zero
+                points.forEach { point ->
+                    val level = ((point.grams - scale.bottom) / span).toFloat().coerceIn(0f, 1f)
+                    val here = Offset(xInset + point.fraction * plotWidth, yInset + plotHeight * (1 - level))
+                    if (point.joinsPrevious) {
+                        drawLine(lineColor, previous, here, strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                    }
+                    drawCircle(lineColor, radius = 4.dp.toPx(), center = here)
+                    drawCircle(dotColor, radius = 2.3.dp.toPx(), center = here)
+                    previous = here
                 }
-                vertices.zipWithNext { from, to ->
-                    drawLine(lineColor, from, to, strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
-                }
-                vertices.forEach { point ->
-                    drawCircle(lineColor, radius = 4.dp.toPx(), center = point)
-                    drawCircle(dotColor, radius = 2.3.dp.toPx(), center = point)
+            }
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(axisDate(first, crossesYear), style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = if (days == 0L) TextAlign.Center else TextAlign.Start,
+                    modifier = Modifier.weight(1f))
+                if (days > 0L) {
+                    Text(axisDate(last, crossesYear), style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.End, modifier = Modifier.weight(1f))
                 }
             }
         }

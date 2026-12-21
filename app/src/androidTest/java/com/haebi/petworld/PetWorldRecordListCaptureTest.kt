@@ -93,7 +93,7 @@ class PetWorldRecordListCaptureTest {
                     capture(folder, "S12-record-edit")
                     tap("닫기")
                     seen("나비의 음수 기록")
-                    tap("기록 삭제")
+                    tap("삭제 내용 확인")
                     seen("나비의 음수 기록을 삭제할까요?")
                     seen("삭제 대상 · 음수 기록")
                     seen("기록 값")

@@ -28,6 +28,7 @@ internal fun CareEliminationPhotoField(
     removePhoto: Boolean,
     onChoosePhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
+    enabled: Boolean = true,
 ) {
     val hasPhoto = previewUri != null || (photoFile != null && !removePhoto)
 
@@ -64,12 +65,14 @@ internal fun CareEliminationPhotoField(
                 )
                 PetSecondaryButton(
                     label = if (hasPhoto) "사진 변경" else "사진 선택",
+                    enabled = enabled,
                     onClick = onChoosePhoto,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (hasPhoto) {
                     TextButton(
                         onClick = onRemovePhoto,
+                        enabled = enabled,
                         modifier = Modifier.heightIn(min = PetSpacing.minTouchTarget),
                     ) {
                         Text("관찰 사진 제거")
