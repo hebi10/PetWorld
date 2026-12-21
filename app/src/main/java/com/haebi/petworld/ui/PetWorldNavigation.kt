@@ -47,6 +47,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateMapOf
+import com.haebi.petworld.ui.screens.LocalCareInputs
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
@@ -97,6 +100,7 @@ import com.haebi.petworld.data.PetLoadStatus
 import com.haebi.petworld.data.PetPhotoStore
 import com.haebi.petworld.data.PetProfile
 import com.haebi.petworld.ui.components.PetAvatar
+import com.haebi.petworld.ui.components.PetSettingsAction
 import com.haebi.petworld.ui.components.PetEmptyState
 import com.haebi.petworld.ui.components.PetPrimaryButton
 import com.haebi.petworld.ui.components.PetSurfaceCard
@@ -242,7 +246,8 @@ internal fun PetWorldApp(
             pendingRecord = null
         }
     }
-    val freeToNavigate = ready && !restoring && backupUi.stage == BackupStage.Idle &&
+    val careInputs = remember { mutableStateMapOf<Any, Boolean>() }
+    val freeToNavigate = ready && careInputs.isEmpty() && !restoring && backupUi.stage == BackupStage.Idle &&
         !showEditor && !showManager && !showSwitcher && routinePage == null &&
         !choosingCareType && careEditorType == null && careDetailId == null && targetPet == null
     LaunchedEffect(reminder, freeToNavigate, routines, due) {
@@ -267,7 +272,7 @@ internal fun PetWorldApp(
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val recordList: @Composable (PetProfile, Modifier) -> Unit = { pet, modifier ->
-        Column(modifier) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(PetSpacing.medium)) {
             PetFormOptions("기록 보기", listOf("관찰 기록", "돌봄 완료"),
                 if (completions) "돌봄 완료" else "관찰 기록", { it }) {
                 completions = it == "돌봄 완료"
@@ -357,11 +362,14 @@ internal fun PetWorldApp(
         showManager = editorFromManager
     }
 
-    val showTabs = ready && routinePage == null && current != null && !showEditor && !showManager &&
+    var later by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(current?.id) { if (current != null) later = false }
+    val emptyHome = current == null && later && petState.profiles.isEmpty()
+    val showTabs = ready && routinePage == null && (current != null || emptyHome) && !showEditor && !showManager &&
         careEditorType == null && (careDetailId == null || (expandedUi && tab == PrimaryTab.RECORDS))
     val hasPageHeader = ready && (routinePage != null || showEditor || showManager || careEditorType != null ||
         (careDetailId != null && !(expandedUi && tab == PrimaryTab.RECORDS)))
-    val showWelcomeHeader = ready && current == null && !hasPageHeader
+    val showWelcomeHeader = ready && current == null && !emptyHome && !hasPageHeader
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = MaterialTheme.colorScheme.background,
@@ -498,7 +506,31 @@ internal fun PetWorldApp(
                         recordsLoaded = petFeed != null && routines.ready,
                         onBack = { showManager = false },
                     )
+                    emptyHome -> Column(
+                        Modifier.fillMaxSize().verticalScroll(tabContentScroll).padding(PetSpacing.large),
+                        verticalArrangement = Arrangement.spacedBy(PetSpacing.large),
+                    ) {
+                        val title = when (tab) {
+                            PrimaryTab.HOME -> "오늘의 돌봄"
+                            PrimaryTab.RECORDS -> "생활 기록"
+                            PrimaryTab.HEALTH -> "건강"
+                            PrimaryTab.INSIGHTS -> "기록 통계"
+                            PrimaryTab.MORE -> "더보기"
+                        }
+                        Text(title, style = MaterialTheme.typography.headlineLarge)
+                        Text(when (tab) {
+                            PrimaryTab.HOME -> "반려동물을 등록하면 오늘 챙길 일과 최근 기록이 여기에 표시돼요."
+                            PrimaryTab.RECORDS -> "첫 반려동물을 등록하고 관찰한 모습을 기록해 보세요."
+                            PrimaryTab.HEALTH -> "등록 후 체중과 병원 일정을 함께 확인할 수 있어요."
+                            PrimaryTab.INSIGHTS -> "등록 후 직접 남긴 기록으로 변화를 확인할 수 있어요."
+                            PrimaryTab.MORE -> "이 기기에 저장한 기록이 없어요. 이전에 만든 백업을 가져올 수 있어요."
+                        })
+                        PetPrimaryButton("반려동물 등록", { openEditor(null, false) }, Modifier.fillMaxWidth())
+                        PetBackupSection(backupUi, onPickRestore, ::locatePhoto, canExport = false)
+                        TextButton(onClick = { tab = PrimaryTab.HOME; later = false }) { Text("시작 화면으로") }
+                    }
                     current == null -> PetWelcomeScreen(
+                        onLater = { tab = PrimaryTab.HOME; later = true },
                         onLocatePhoto = ::locatePhoto,
                         archivedCount = petState.profiles.count { it.isArchived },
                         onStart = { openEditor(null, returnToManager = false) },
@@ -646,31 +678,33 @@ internal fun PetWorldApp(
                         ),
                     ) {
                         when (tab) {
-                            PrimaryTab.HOME -> PetHomeScreen(
-                                selected = current,
-                                all = allHome,
-                                profiles = petState.activeProfiles,
-                                recent = recent,
-                                schedule = {
-                                    TodayCare(
-                                        petState.activeProfiles, if (allHome) null else current.id,
-                                        routines, due, today, { openSchedule(RoutinePage.MANAGE, current.id) },
-                                        retryRoutines, onChange,
-                                        { openSchedule(RoutinePage.EDIT, it.petId, it.id) },
-                                        { recordFor(it) },
-                                    )
-                                },
-                                onAddType = { quick(it) },
-                                onOpenRecent = { recordFor(it.petId, recordId = it.id) },
-                                records = records,
-                                today = today,
-                                onEdit = { openEditor(current.id, returnToManager = false) },
-                                onQuickAdd = { quick(null) },
-                                onViewRecord = { careDetailId = it },
-                                onViewType = ::openFilteredRecords,
-                                onSaveChecklist = { onSaveAdoptionChecklist(current.id, it) },
-                                expandedLayout = expandedUi,
-                            )
+                            PrimaryTab.HOME -> CompositionLocalProvider(LocalCareInputs provides careInputs) {
+                                PetHomeScreen(
+                                    selected = current,
+                                    all = allHome,
+                                    profiles = petState.activeProfiles,
+                                    recent = recent,
+                                    schedule = {
+                                        TodayCare(
+                                            petState.activeProfiles, if (allHome) null else current.id,
+                                            routines, due, today, { openSchedule(RoutinePage.MANAGE, current.id) },
+                                            retryRoutines, onChange,
+                                            { openSchedule(RoutinePage.EDIT, it.petId, it.id) },
+                                            { recordFor(it) },
+                                        )
+                                    },
+                                    onAddType = { quick(it) },
+                                    onOpenRecent = { recordFor(it.petId, recordId = it.id) },
+                                    records = records,
+                                    today = today,
+                                    onEdit = { openEditor(current.id, returnToManager = false) },
+                                    onQuickAdd = { quick(null) },
+                                    onViewRecord = { careDetailId = it },
+                                    onViewType = ::openFilteredRecords,
+                                    onSaveChecklist = { onSaveAdoptionChecklist(current.id, it) },
+                                    expandedLayout = expandedUi,
+                                )
+                            }
                             PrimaryTab.RECORDS -> Unit
                             PrimaryTab.HEALTH -> PetHealthScreen(
                                 upcoming = due,
@@ -848,61 +882,19 @@ private fun SettingsContent(
         LocalDensity.current.fontScale,
     )
     Text("더보기", style = MaterialTheme.typography.headlineLarge)
-    PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-        ) {
-            Text(
-                "반려동물 프로필",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "등록 ${profileCount}개",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (compactActions) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-            ) {
-                PetPrimaryButton(
-                    label = "프로필 관리",
-                    onClick = onManage,
-                    modifier = Modifier.weight(1.8f),
-                )
-                PetSecondaryButton(
-                    label = "추가",
-                    onClick = onAdd,
-                    modifier = Modifier.weight(1f).semantics {
-                        contentDescription = "반려동물 추가"
-                    },
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-            ) {
-                PetPrimaryButton(
-                    label = "프로필 관리",
-                    onClick = onManage,
-                    modifier = Modifier.weight(1f),
-                )
-                PetSecondaryButton(
-                    label = "반려동물 추가",
-                    onClick = onAdd,
-                    modifier = Modifier.weight(1f),
-                )
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("반려동물 관리", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f))
+            TextButton(onClick = onAdd, modifier = Modifier.semantics { contentDescription = "반려동물 추가" }) {
+                Text(if (compactActions) "추가" else "반려동물 추가")
             }
         }
+        PetSettingsAction("프로필 관리", onManage, value = "등록 ${profileCount}개")
+        PetSettingsAction("일정과 알림", onSchedules)
     }
-    PetSecondaryButton("일정과 알림", onSchedules, Modifier.fillMaxWidth())
-    PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+    HorizontalDivider()
+    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
         Text("화면 모드", style = MaterialTheme.typography.titleMedium)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -937,10 +929,11 @@ private fun SettingsContent(
             }
         }
     }
+    HorizontalDivider()
     PetBackupSection(backupUi, onPickRestore, onLocatePhoto)
-    PetSecondaryButton(
+    HorizontalDivider()
+    PetSettingsAction(
         label = "개인정보처리방침",
-        modifier = Modifier.fillMaxWidth(),
         onClick = {
             try {
                 context.startActivity(

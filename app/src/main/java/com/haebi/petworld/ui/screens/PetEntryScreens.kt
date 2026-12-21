@@ -61,12 +61,12 @@ import java.time.format.DateTimeFormatter
 fun PetWelcomeScreen(
     archivedCount: Int,
     onStart: () -> Unit,
+    onLater: () -> Unit,
     onManageArchived: () -> Unit,
     backupUi: PetBackupUiState,
     onPickRestore: () -> Unit,
     onLocatePhoto: (String, String?) -> Unit,
 ) {
-    var later by rememberSaveable { mutableStateOf(false) }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(PetSpacing.xLarge),
@@ -80,7 +80,6 @@ fun PetWelcomeScreen(
             Text(
                 when {
                     archivedCount > 0 -> "활성 프로필이 없어요"
-                    later -> "오늘의 돌봄"
                     else -> "첫 반려동물을 등록해 주세요"
                 },
                 style = MaterialTheme.typography.headlineLarge,
@@ -88,7 +87,6 @@ fun PetWelcomeScreen(
             Text(
                 when {
                     archivedCount > 0 -> "보관한 프로필을 다시 꺼내거나 새로 등록해 주세요."
-                    later -> "반려동물을 등록하면 일정과 생활 기록을 이곳에서 볼 수 있어요."
                     else -> "이름과 종류를 알려주시면 먼저 챙길 일을 제안해 드려요."
                 },
                 style = MaterialTheme.typography.bodyLarge,
@@ -104,7 +102,7 @@ fun PetWelcomeScreen(
             )
         }
         PetBackupSection(backupUi, onPickRestore, onLocatePhoto, canExport = archivedCount > 0)
-        if (!later && archivedCount == 0) TextButton(onClick = { later = true }) { Text("나중에 하기") }
+        if (archivedCount == 0) TextButton(onClick = onLater) { Text("나중에 하기") }
         Text("기록은 이 기기에 저장돼요.", style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

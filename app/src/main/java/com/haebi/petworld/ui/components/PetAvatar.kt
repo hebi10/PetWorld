@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,23 +40,25 @@ fun PetAvatar(
     contentScale: ContentScale = ContentScale.Crop,
 ) {
     val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(null, photoFile, previewUri) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val openStream = {
-                    if (previewUri != null) context.contentResolver.openInputStream(Uri.parse(previewUri))
-                    else photoStore.fileFor(photoFile)?.inputStream()
-                }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-                val sample = (maxOf(bounds.outWidth, bounds.outHeight) / 256).coerceAtLeast(1)
-                openStream()?.use {
-                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
-                        inSampleSize = sample
-                    })
-                }
-            }.getOrNull()
+    val bitmap by key(photoFile, previewUri) {
+        produceState<Bitmap?>(null) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    val openStream = {
+                        if (previewUri != null) context.contentResolver.openInputStream(Uri.parse(previewUri))
+                        else photoStore.fileFor(photoFile)?.inputStream()
+                    }
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                    val sample = (maxOf(bounds.outWidth, bounds.outHeight) / 256).coerceAtLeast(1)
+                    openStream()?.use {
+                        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                        })
+                    }
+                }.getOrNull()
+            }
         }
     }
     Box(

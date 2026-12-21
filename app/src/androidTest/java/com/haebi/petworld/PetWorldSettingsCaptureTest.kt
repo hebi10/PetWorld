@@ -73,6 +73,35 @@ class PetWorldSettingsCaptureTest {
                 preferences.setThemeMode(ThemeMode.SYSTEM)
             }
         }
+        verifyEmptyStart()
+    }
+
+    private fun verifyEmptyStart() {
+        val folder = File(root, "start").apply { mkdirs() }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            seen("반려동물 등록")
+            seen("백업 파일 복원")
+            seen("나중에 하기")
+            capture(folder, "welcome")
+            tap("나중에 하기")
+            seen("오늘의 돌봄")
+            tap("통계")
+            seen("기록 통계")
+            capture(folder, "empty-stats")
+            tap("반려동물 등록")
+            seen("이름 (필수)")
+            capture(folder, "unselected-profile")
+            tap("소동물")
+            tap("토끼")
+            seen("세부 종")
+            capture(folder, "rabbit")
+            runBlocking {
+                check(database.petDao().countAll() == 0)
+                check(database.careDao().countAll() == 0)
+                check(database.routineDao().routines().isEmpty())
+                check(database.routineDao().occurrences().isEmpty())
+            }
+        }
     }
 
     private fun seed(mode: ThemeMode) = runBlocking {

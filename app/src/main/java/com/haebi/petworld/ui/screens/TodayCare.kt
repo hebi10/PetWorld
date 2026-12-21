@@ -24,6 +24,19 @@ import kotlinx.coroutines.launch
 import java.time.*
 import java.time.format.DateTimeFormatter
 
+// Dialogs can be hosted below the home route. Track each owner independently across disposal.
+internal val LocalCareInputs = compositionLocalOf<MutableMap<Any, Boolean>?> { null }
+
+@Composable
+internal fun KeepCareInputVisible(active: Boolean) {
+    val owners = LocalCareInputs.current ?: return
+    if (active) DisposableEffect(owners) {
+        val owner = Any()
+        owners[owner] = true
+        onDispose { owners.remove(owner) }
+    }
+}
+
 internal fun CareDue.localTime(): LocalDateTime =
     Instant.ofEpochMilli(dueAt).atZone(ZoneId.systemDefault()).toLocalDateTime()
 
@@ -80,7 +93,7 @@ internal fun TodayCare(
                 scheduled.take(if (expanded) scheduled.size else 3).forEach { item ->
                     val pet = profiles.first { it.id == item.routine.petId }
                     key(item.routine.id, item.scheduledAt) {
-                        DueRow(item, pet.identity(profiles), saving, ::update,
+                        DueRow(item, if (selectedId == null) pet.identity(profiles) else null, saving, ::update,
                             onEdit = { onEdit(item.routine) }, onRecord = { onRecord(pet.id) })
                     }
                 }
@@ -106,12 +119,13 @@ internal fun TodayCare(
 
 @Composable
 private fun DueRow(
-    item: CareDue, identity: String, saving: Boolean, onUpdate: (OccurrenceEntity) -> Unit,
+    item: CareDue, identity: String?, saving: Boolean, onUpdate: (OccurrenceEntity) -> Unit,
     onEdit: () -> Unit, onRecord: () -> Unit,
 ) {
     val routine = item.routine
     var opened by rememberSaveable { mutableStateOf(false) }
     var note by rememberSaveable { mutableStateOf(item.occurrence?.note.orEmpty()) }
+    KeepCareInputVisible(opened || saving)
     fun mark(status: String, snooze: Long? = null) {
         onUpdate(OccurrenceEntity(routine.petId, routine.id, item.scheduledAt, status,
             routine.title, note.trim(), snooze))
@@ -123,7 +137,7 @@ private fun DueRow(
         Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button,
             onClickLabel = "메모, 미루기와 건너뛰기") { opened = true }) {
             val delayed = if (item.occurrence?.snoozeUntil != null) " · 미룸" else ""
-            Text("$label · $identity$delayed", style = MaterialTheme.typography.bodyMedium,
+            Text(listOfNotNull(label, identity).joinToString(" · ") + delayed, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(routine.title, style = MaterialTheme.typography.titleMedium)
         }
@@ -136,7 +150,7 @@ private fun DueRow(
         title = { Text(routine.title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("$identity · $label")
+                Text(listOfNotNull(identity, label).joinToString(" · "))
                 OutlinedTextField(note, { note = it.take(500) }, label = { Text("이번 돌봄 메모 (선택)") },
                     minLines = 2, maxLines = 4)
                 Text("완료해도 생활 기록은 따로 입력해야 해요.", style = MaterialTheme.typography.bodyMedium)

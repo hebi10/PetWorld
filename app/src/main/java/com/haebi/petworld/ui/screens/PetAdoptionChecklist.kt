@@ -71,6 +71,7 @@ fun PetAdoptionChecklistCard(
         var dialog by rememberSaveable { mutableStateOf<ChecklistDialog?>(null) }
         var saving by remember { mutableStateOf(false) }
         var saveError by remember { mutableStateOf<String?>(null) }
+        KeepCareInputVisible(dialog != null || saving)
 
         fun openDialog(target: ChecklistDialog) {
             saveError = null

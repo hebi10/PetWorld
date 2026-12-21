@@ -49,7 +49,6 @@ import com.haebi.petworld.data.PetPhotoStore
 import com.haebi.petworld.data.PetProfile
 import com.haebi.petworld.data.ageLabel
 import com.haebi.petworld.data.identity
-import com.haebi.petworld.data.kind
 import com.haebi.petworld.data.displayValue
 import com.haebi.petworld.ui.components.PetAvatar
 import com.haebi.petworld.ui.components.PetEmptyState
@@ -128,7 +127,9 @@ fun PetHomeScreen(
         QuickActions(onQuickAdd, onAddType)
         if (!expandedLayout) recentSection()
         if (!all) {
-            PetHomeDailySummary(today, todayRecords, latestByType, onViewType, onViewRecord)
+            if (petRecords.isNotEmpty()) {
+                PetHomeDailySummary(today, todayRecords, latestByType, onViewType, onViewRecord)
+            }
             val checklist = selected.adoptionChecklist
             val completed = checklist.vaccinationHistoryChecked && checklist.firstCheckupBooked &&
                 checklist.clinicPhone.isNotBlank()
@@ -194,7 +195,6 @@ private fun PetHomeIntro(
 
             val profileSummary = listOfNotNull(
                 today.format(homeDayFormat),
-                selected.kind,
                 selected.breed.takeIf { it.isNotBlank() },
                 if (selected.birthday != null || selected.estimatedAgeYears != null)
                     selected.ageLabel(today) else null,
@@ -601,7 +601,7 @@ fun PetManagerScreen(
                 Text(
                     if (deleteStage == 1)
                         "${target.identity(profiles)}의 프로필, 사진, 일정 ${scheduleCounts[target.id] ?: 0}건 및 연결된 기록 ${recordCounts[target.id] ?: 0}건이 함께 영구 삭제됩니다. 기록을 남기려면 취소한 후 보관해 주세요."
-                    else "${target.name}의 기록 ${recordCounts[target.id] ?: 0}건을 포함한 모든 데이터를 삭제합니다. 복구할 수 없습니다."
+                    else "${target.identity(profiles)}의 기록 ${recordCounts[target.id] ?: 0}건과 일정 ${scheduleCounts[target.id] ?: 0}건을 포함한 모든 데이터를 삭제합니다. 복구할 수 없습니다."
                 )
             },
             confirmButton = {

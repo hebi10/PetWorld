@@ -27,7 +27,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.haebi.petworld.ui.components.PetPrimaryButton
+import com.haebi.petworld.ui.components.PetSettingsAction
 import com.haebi.petworld.ui.components.PetSecondaryButton
 import com.haebi.petworld.ui.theme.PetSpacing
 import java.time.Instant
@@ -70,14 +70,9 @@ fun PetBackupSection(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            PetPrimaryButton(
-                label = "암호화 백업 생성",
-                modifier = Modifier.fillMaxWidth(),
-                enabled = enabled,
-                onClick = state::startExport,
-            )
-        }
-        PetSecondaryButton(
+            PetSettingsAction("암호화 백업 생성", state::startExport, enabled)
+            PetSettingsAction("백업 파일 복원", { state.chooseRestoreFile(onPickRestore) }, enabled)
+        } else PetSecondaryButton(
             label = "백업 파일 복원",
             modifier = Modifier.fillMaxWidth(),
             enabled = enabled,
