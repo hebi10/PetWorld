@@ -789,7 +789,8 @@ internal fun PetWorldApp(
                             Surface(
                                 modifier = Modifier.weight(1f)
                                     .heightIn(min = 72.dp)
-                                    .clickable(role = Role.Button) { startCare(type) },
+                                    .clickable(role = Role.Button) { startCare(type) }
+                                    .semantics { contentDescription = "${type.label} 기록 추가" },
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = RectangleShape,
                                 border = BorderStroke(

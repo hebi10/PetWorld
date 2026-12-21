@@ -45,14 +45,14 @@ class PetWorldQuickRecordCaptureTest {
                     seen("닫기")
                     capture(folder, "S05-quick-record-sheet")
 
-                    tap("식사")
+                    tap("식사", description = "식사 기록 추가")
                     seen("나비 · 식사 기록")
                     capture(folder, "S06-food-from-quick")
                     tap("닫기")
                     seen("나비의 하루")
 
                     tap("빠른 기록 추가")
-                    tap("체중")
+                    tap("체중", description = "체중 기록 추가")
                     seen("나비 · 체중 기록")
                     capture(folder, "S10-weight-from-quick")
                     tap("닫기")
@@ -128,7 +128,7 @@ class PetWorldQuickRecordCaptureTest {
 
     private fun verifyOptionalStoolCondition() {
         tap("빠른 기록 추가")
-        tap("배변")
+        tap("배변", description = "배변 기록 추가")
         seen("나비 · 배변 기록")
         seen("횟수 (회)")
         check(device.wait(Until.gone(By.text("대변 상태 (선택)")), 8_000L)) {
@@ -144,7 +144,7 @@ class PetWorldQuickRecordCaptureTest {
         seen("기록 추가")
 
         tap("기록 추가")
-        tap("배변")
+        tap("배변", description = "배변 기록 추가")
         tap("대변")
         tap("무름")
         seen("선택 해제")
@@ -177,7 +177,7 @@ class PetWorldQuickRecordCaptureTest {
         tap("기간: 7일")
         tap("오늘")
         tap("기록 추가")
-        tap("음수")
+        tap("음수", description = "음수 기록 추가")
         tap("미측정")
         tap("기록 저장")
         seen("음수량")
@@ -228,10 +228,11 @@ class PetWorldQuickRecordCaptureTest {
         }
     }
 
-    private fun tap(text: String) {
+    private fun tap(text: String, description: String? = null) {
+        val selector = description?.let { By.desc(it) } ?: By.text(text)
         repeat(5) {
             dismissSystemDialog()
-            val target = device.wait(Until.findObject(By.text(text)), 2_000)
+            val target = device.wait(Until.findObject(selector), 2_000)
             if (target != null) {
                 try {
                     target.click()

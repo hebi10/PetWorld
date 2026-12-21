@@ -386,7 +386,8 @@ class PetWorldScreenCaptureTest {
     }
 
     private fun assertSystemBarState(theme: ThemeMode, scenario: ActivityScenario<MainActivity>) {
-        val brand = device.wait(Until.findObject(By.text("PetWorld")), 8_000)
+        val brand = device.wait(Until.findObject(By.text("PetWorld")), 2_000)
+            ?: device.wait(Until.findObject(By.desc("PetWorld")), 6_000)
         checkNotNull(brand) { "브랜드 헤더를 찾지 못했습니다." }
         var statusBarInset = 0
         // The user-selected app theme, not only the OS theme, must determine icon contrast.
@@ -724,7 +725,7 @@ class PetWorldScreenCaptureTest {
     private fun openCareForm(label: String) {
         val title = "나비 · $label 기록"
         repeat(2) {
-            tap(label)
+            tap(label, description = "$label 기록 추가")
             repeat(8) {
                 dismissSystemAnr()
                 if (device.wait(Until.findObject(By.textContains(title)), 1_500) != null) {

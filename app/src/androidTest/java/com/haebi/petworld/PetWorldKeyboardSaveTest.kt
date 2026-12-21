@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
@@ -43,7 +44,8 @@ class PetWorldKeyboardSaveTest {
                     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                         awaitHome(mode, label)
                         tap("빠른 기록 추가")
-                        tap(label)
+                        mustSee("나비의 기록 추가")
+                        tap(label, description = "$label 기록 추가")
                         mustSee("나비 · $label 기록")
                         mustSee("저장 대상 · 나비")
                         mustSee("기록 저장")
@@ -146,14 +148,15 @@ class PetWorldKeyboardSaveTest {
     }
 
     private fun mustSee(text: String) {
-        checkNotNull(device.wait(Until.findObject(By.textContains(text)), 12_000)) {
-            "화면에서 '$text' 항목을 찾지 못했습니다."
+        if (device.wait(Until.findObject(By.textContains(text)), 12_000) == null) {
+            failWithEvidence("화면에서 '$text' 항목을 찾지 못했습니다.")
         }
     }
 
-    private fun tap(text: String) {
+    private fun tap(text: String, description: String? = null) {
+        val selector = description?.let { By.desc(it) } ?: By.text(text)
         repeat(5) {
-            val node = device.wait(Until.findObject(By.text(text)), 2_000)
+            val node = device.wait(Until.findObject(selector), 2_000)
             if (node != null) {
                 try {
                     node.click()
@@ -164,29 +167,28 @@ class PetWorldKeyboardSaveTest {
                 }
             }
         }
-        error("버튼 클릭 실패: $text")
+        failWithEvidence("버튼 클릭 실패: $text")
     }
 
     private fun focusNote() {
-        val centerX = device.displayWidth / 2
-        val scrollStart = device.displayHeight * 3 / 4
-        val scrollEnd = device.displayHeight / 3
         repeat(16) {
-            val memo = device.findObject(By.textContains("관찰 메모"))
-            if (memo != null && memo.visibleBounds.height() > 0 &&
-                memo.visibleBounds.centerY() < scrollStart) {
-                try {
+            try {
+                val memo = device.findObject(By.textContains("관찰 메모"))
+                if (memo != null && !memo.visibleBounds.isEmpty) {
                     memo.click()
                     device.waitForIdle()
                     return
-                } catch (_: androidx.test.uiautomator.StaleObjectException) {
-                    // Retry after scrolling.
                 }
+                val form = device.findObject(By.scrollable(true))
+                if (form != null) {
+                    form.scroll(Direction.DOWN, 0.7f)
+                }
+            } catch (_: StaleObjectException) {
+                // The keyboard or scrolling can replace the active accessibility node.
             }
-            device.swipe(centerX, scrollStart, centerX, scrollEnd, 20)
             device.waitForIdle()
         }
-        error("관찰 메모 필드를 찾거나 선택하지 못했습니다.")
+        failWithEvidence("관찰 메모 필드를 찾거나 선택하지 못했습니다.")
     }
 
     private fun awaitIme(scenario: ActivityScenario<MainActivity>): ImeState {
@@ -212,7 +214,15 @@ class PetWorldKeyboardSaveTest {
                 device.waitForIdle()
             }
         }
-        error("실제 Android 소프트 키보드가 표시되지 않았습니다.")
+        failWithEvidence("실제 Android 소프트 키보드가 표시되지 않았습니다.")
+    }
+
+    private fun failWithEvidence(message: String): Nothing {
+        val folder = File(root, "diagnostics").apply { mkdirs() }
+        val id = SystemClock.elapsedRealtime().toString()
+        runCatching { device.takeScreenshot(File(folder, "$id.png.failed")) }
+        runCatching { device.dumpWindowHierarchy(File(folder, "$id.xml")) }
+        error("$message (diagnostics/$id)")
     }
 
     private fun capture(folder: File, name: String) {
