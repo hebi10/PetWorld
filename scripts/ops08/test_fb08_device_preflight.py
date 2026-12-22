@@ -16,13 +16,13 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/fb08-device-apk.yml"
-BASE = "8e67ce4d3fa143524556e65076d92a6134d245a5"
-CANDIDATE = "e9f8f988731123065f87a81940a0ca8041dcb549"
+BASE = "0271469b6bf5aa92703ac6431cc9ac597b8564ea"
+CANDIDATE = "e94abbad20fe00b9fea0ff1fa76cbd10b67d851f"
 TRUSTED_MAIN = "f" * 40
 CHANGES = [
     {"filename": ".github/workflows/fb08-device-apk.yml", "status": "modified"},
     {"filename": "docs/qa/FB-08-B_보호개발APK_검증경로.md", "status": "modified"},
-    {"filename": "scripts/ops08/test_fb08_device_preflight.py", "status": "added"},
+    {"filename": "scripts/ops08/test_fb08_device_preflight.py", "status": "modified"},
 ]
 
 def program():
@@ -88,6 +88,21 @@ class ReviewedPreflight(unittest.TestCase):
 
     def test_reviewed_synchronized_candidate(self):
         self.run_gate()
+
+    def test_previous_review_pair_cannot_authorize_a_new_artifact(self):
+        with self.assertRaises(SystemExit):
+            self.run_gate(requested="e9f8f988731123065f87a81940a0ca8041dcb549")
+        with self.assertRaises(SystemExit):
+            self.run_gate(merge_base="8e67ce4d3fa143524556e65076d92a6134d245a5")
+        changes = copy.deepcopy(CHANGES)
+        changes[-1]["status"] = "added"
+        with self.assertRaises(SystemExit):
+            self.run_gate(changes=changes)
+
+    def test_pre_activation_candidates_rejected(self):
+        for stale in ("c6425a5fef992ba057036a7f7dfe9822fc4fdffd", "897ce82774e007d2c13ee0c918a5471c685e526a", "ee092a22659aa1450a7d8229011674aad9012a4e"):
+            with self.subTest(candidate=stale), self.assertRaises(SystemExit):
+                self.run_gate(requested=stale)
 
     def test_old_merge_base_rejected(self):
         with self.assertRaises(SystemExit):
