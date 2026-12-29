@@ -37,6 +37,8 @@ internal fun validateHealthData(pets: List<PetEntity>, rows: List<HealthEntryEnt
         when (row.kind) {
             "GROWTH" -> validateGrowth(row)
             PREVENTION -> row.prevention()
+            SYMPTOM -> row.symptom()
+            VISIT -> row.visit()
             else -> error("지원하지 않는 건강 기록입니다.")
         }
     }
@@ -77,6 +79,17 @@ internal class HealthRepository(
                 it.photoFile == null && dao.find(it.id) == null)
         }
         validateHealthData(listOf(pet), writes)
+        if (row.kind == SYMPTOM || row.kind == VISIT) {
+            val existing = dao.forPet(pet.id).filterNot { it.id == row.id }
+            validateClinicalLinks(existing + writes, db.careDao().listForPet(pet.id))
+            if (row.kind == VISIT) {
+                val retained = original?.visit()?.careIds.orEmpty()
+                for (id in row.visit().careIds) {
+                    val record = db.careDao().find(id)
+                    require(if (record == null) id in retained else record.petId == row.petId)
+                }
+            }
+        }
         change.legacyDate?.let { date ->
             // Only an explicit transfer may retire the old date. Completed care stays untouched.
             require(row.kind == PREVENTION && pet.nextVaccinationDate == date)

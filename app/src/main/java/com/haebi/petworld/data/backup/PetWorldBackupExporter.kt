@@ -61,6 +61,7 @@ class PetWorldBackupExporter(
         require(pets.all { it.speciesDetail == it.speciesDetail.trim() && it.speciesDetail.length <= 60 })
         validateRoutineData(pets, rows.routines, rows.occurrences, rows.hidden)
         validateHealthData(pets, rows.health)
+        com.haebi.petworld.data.validateClinicalLinks(rows.health, rows.entries)
         val themeMode = preferences.themeMode.first().name
         val selectedPetId = preferences.selectedPetId.first()?.takeIf { selected ->
             pets.any { it.id == selected }

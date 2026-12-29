@@ -56,5 +56,8 @@ internal fun healthSchedules(row: HealthEntryEntity, notify: Boolean): List<Rout
     PREVENTION -> row.prevention().let {
         if (it.status == "예정") listOf(row.alarm(it.time, notify)) else emptyList()
     }
+    VISIT -> row.visit().let {
+        if (it.followUp.isNotEmpty()) listOf(row.alarm(it.time, notify, it.followUp)) else emptyList()
+    }
     else -> emptyList()
 }
