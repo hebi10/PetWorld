@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
-import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -175,8 +174,6 @@ private class HealthPdfPages(private val pdf: PdfDocument) {
         val text = source.removePrefix("■ ").replace("\r\n", "\n").replace('\r', '\n').replace("\t", "    ")
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, PAGE_WIDTH - MARGIN * 2)
             .setIncludePad(true)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
             .setLineSpacing(2f, 1.12f)
             .build()
         val heights = List(layout.lineCount) { layout.getLineBottom(it) - layout.getLineTop(it) }
