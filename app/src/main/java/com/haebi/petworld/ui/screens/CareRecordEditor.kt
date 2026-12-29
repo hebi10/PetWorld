@@ -1,5 +1,6 @@
 package com.haebi.petworld.ui.screens
 
+import com.haebi.petworld.ui.components.PetSegmentedOptions
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -201,7 +202,16 @@ private fun FoodPortionFields(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(PetSpacing.small),
     ) {
-        ChoiceRow("단위", unit, PortionUnit.entries, { it.label }, enabled, onUnitChange)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+        ) {
+            Text("급여량", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            PetSegmentedOptions(PortionUnit.entries, unit, { it.label },
+                modifier = Modifier.widthIn(max = 136.dp).semantics { contentDescription = "급여 단위" },
+                enabled = enabled, onSelect = onUnitChange)
+        }
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             // The breakpoint is measured before the card's horizontal inset.
             val stacked = maxWidth + PetSpacing.large * 2 < 360.dp || LocalDensity.current.fontScale >= 1.3f
@@ -441,7 +451,17 @@ fun CareRecordEditor(
                                 },
                             )
                         }
-                        ChoiceRow("종류", foodKind, FoodKind.entries, { it.label }, !saving) { foodKind = it }
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            if (maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.3f) {
+                                ChoiceRow("종류", foodKind, FoodKind.entries, { it.label }, !saving) { foodKind = it }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
+                                    Text("종류", style = MaterialTheme.typography.labelLarge)
+                                    PetSegmentedOptions(FoodKind.entries, foodKind, { it.label },
+                                        enabled = !saving) { foodKind = it }
+                                }
+                            }
+                        }
                         CareFormTextField(
                             value = foodProductName,
                             enabled = !saving,

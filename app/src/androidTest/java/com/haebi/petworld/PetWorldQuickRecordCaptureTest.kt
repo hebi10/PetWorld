@@ -52,6 +52,7 @@ class PetWorldQuickRecordCaptureTest {
                     tap("식사", description = "식사 기록 추가")
                     seen("나비 · 식사 기록")
                     capture(folder, "S06-food-from-quick")
+                    verifyFoodKindRows()
                     tap("닫기")
                     seen("나비의 하루")
 
@@ -82,6 +83,25 @@ class PetWorldQuickRecordCaptureTest {
                 preferences.selectPet(null)
                 preferences.setThemeMode(ThemeMode.SYSTEM)
             }
+        }
+    }
+
+    private fun verifyFoodKindRows() {
+        val config = context.resources.configuration
+        val centers = listOf("사료", "습식", "간식", "기타").map { name ->
+            val bounds = device.wait(Until.findObject(By.text(name)), 2_000)?.visibleBounds
+            if (bounds == null || bounds.isEmpty) failWithScreen("식사 종류가 보이지 않습니다. $name")
+            bounds.centerY()
+        }
+        // Avoid an orphaned fourth option. Small label baseline differences are fine.
+        val tolerance = 8 * context.resources.displayMetrics.density
+        fun aligned(first: Int, second: Int) = kotlin.math.abs(centers[first] - centers[second]) <= tolerance
+        if (!aligned(0, 1) || !aligned(2, 3)) failWithScreen("식사 종류가 한쪽으로 치우쳤습니다.")
+        if (config.screenWidthDp >= 400 && config.fontScale <= 1f && !aligned(0, 3)) {
+            failWithScreen("일반 너비에서 식사 종류 4개가 한 행에 있어야 합니다.")
+        }
+        if ((config.screenWidthDp <= 360 || config.fontScale >= 1.3f) && aligned(0, 3)) {
+            failWithScreen("좁은 화면 또는 큰 글자에서는 식사 종류를 두 행으로 나눠야 합니다.")
         }
     }
 

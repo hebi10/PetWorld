@@ -32,6 +32,7 @@ internal fun <T> PetSegmentedOptions(
     selected: T,
     label: (T) -> String,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onSelect: (T) -> Unit,
 ) {
     val palette = MaterialTheme.colorScheme
@@ -47,7 +48,8 @@ internal fun <T> PetSegmentedOptions(
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier.weight(1f).heightIn(min = PetSpacing.minTouchTarget)
                     .clip(CircleShape)
-                    .selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(option) })
+                    .selectable(selected = active, enabled = enabled, role = Role.RadioButton,
+                        onClick = { onSelect(option) })
                     .padding(vertical = PetSpacing.xSmall)
                     .background(if (active) palette.primary else palette.surfaceVariant, CircleShape)
                     .heightIn(min = 40.dp)
