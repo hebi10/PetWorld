@@ -76,6 +76,7 @@ internal fun TodayCare(
         !it.routineId.startsWith("health:") && it.petId in ids && it.scheduledAt.take(10) == today.toString() && it.status != "PENDING"
     }
     val next = due.firstOrNull { it.localTime().toLocalDate() > today }
+    val showEmptyNote = booksReady && overdue.isEmpty()
     var expanded by rememberSaveable(ids) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
@@ -107,7 +108,7 @@ internal fun TodayCare(
         when {
             state.failed -> PetSecondaryButton("일정 다시 불러오기", onRetry)
             !state.ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            todayItems.isEmpty() && booksReady && overdue.isEmpty() -> {
+            todayItems.isEmpty() && (showEmptyNote || next != null) -> {
                 val hasPlan = hasCareSchedules(profiles, selectedId, state.rows)
                 val finished = done.isNotEmpty()
                 val first = !finished && next == null && upcoming == null && !hasPlan
@@ -124,8 +125,10 @@ internal fun TodayCare(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
                 ) {
-                    if (!largeText && !finished) Icon(PetIcons.Calendar, contentDescription = null)
-                    Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (showEmptyNote) {
+                        if (!largeText && !finished) Icon(PetIcons.Calendar, contentDescription = null)
+                        Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (first) {
                         PetPrimaryButton("첫 돌봄 만들기", onFirstSchedule)
                     } else if (next != null) {

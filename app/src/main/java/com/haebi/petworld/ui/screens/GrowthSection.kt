@@ -144,6 +144,7 @@ internal fun GrowthEditor(
     val scope = rememberCoroutineScope()
     var adopted by rememberSaveable { mutableStateOf(facts?.adopted?.toString()) }
     var reference by rememberSaveable { mutableStateOf((facts?.reference ?: today).toString()) }
+    var referenceFollowsAdoption by rememberSaveable { mutableStateOf(facts == null) }
     var askClinic by rememberSaveable { mutableStateOf(facts?.askClinic == true) }
     var age by rememberSaveable { mutableStateOf(facts?.age?.toString().orEmpty()) }
     var unit by rememberSaveable { mutableStateOf(facts?.unit ?: "M") }
@@ -190,7 +191,11 @@ internal fun GrowthEditor(
                     PetSecondaryButton("추정 기준일  $reference", { picker = "reference" },
                         Modifier.fillMaxWidth(), !saving)
                     adopted?.takeIf { it != reference }?.let { day ->
-                        TextButton(onClick = { reference = day; error = null }, enabled = !saving) {
+                        TextButton(onClick = {
+                            reference = day
+                            referenceFollowsAdoption = true
+                            error = null
+                        }, enabled = !saving) {
                             Text("입양일을 기준일로 사용")
                         }
                     }
@@ -243,9 +248,12 @@ internal fun GrowthEditor(
             today,
             { day ->
                 if (isAdoption) {
-                    if (facts == null && (adopted == null || reference == adopted)) reference = day.toString()
                     adopted = day.toString()
-                } else reference = day.toString()
+                    if (referenceFollowsAdoption) reference = day.toString()
+                } else {
+                    reference = day.toString()
+                    referenceFollowsAdoption = false
+                }
                 error = null
             },
             { picker = null },
