@@ -1,41 +1,27 @@
 package com.haebi.petworld.ui.screens
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import com.haebi.petworld.data.*
-import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.room.HealthEntryEntity
 import com.haebi.petworld.ui.components.*
 import com.haebi.petworld.ui.theme.PetSpacing
-import java.time.LocalDate
 
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 
 @Composable
-internal fun MedicationToday(entries: List<HealthEntryEntity>, now: LocalDateTime, open: () -> Unit) {
-    val summary = remember(entries, now) {
-        val day = now.toLocalDate().toString()
-        val active = entries.filter { it.kind == MEDICINE && it.date <= day &&
-            it.prescription().run { stopped.isBlank() && end >= day } }
-        val pending = active.flatMap { doseHistory(it, entries, now) }.filter { it.record == null }
-        val next = pending.filter { it.slot.startsWith(day) }.minByOrNull { it.slot }
-        val prior = pending.count { it.slot.take(10) < day }
-        listOfNotNull(next?.let { "오늘 ${it.slot.takeLast(5)} · ${it.state}" },
-            if (prior > 0) "지난 미확인 ${prior}회" else null).joinToString(" · ")
-    }
-    if (summary.isNotEmpty()) PetSecondaryButton("투약 · $summary", open)
-}
-
-@Composable
 internal fun MedicationSection(
     retryRoutines: () -> Unit,
     pet: PetProfile, book: HealthState, routines: RoutineState, now: LocalDateTime,
     save: suspend (HealthChange) -> Result<Unit>,
+    requested: String? = null, slot: String? = null, opened: () -> Unit = {},
 ) {
     val today = now.toLocalDate()
     var create by rememberSaveable { mutableStateOf(false) }
@@ -52,7 +38,8 @@ internal fun MedicationSection(
         plans.forEach { plan ->
             key(plan.id) {
                 HorizontalDivider()
-                PrescriptionDetails(pet, plan, book.entries, routines, now, save, retryRoutines)
+                PrescriptionDetails(pet, plan, book.entries, routines, now, save, retryRoutines,
+                    plan.id == requested, slot, opened)
             }
         }
     }
@@ -63,7 +50,7 @@ internal fun MedicationSection(
 private fun PrescriptionDetails(
     pet: PetProfile, plan: HealthEntryEntity, entries: List<HealthEntryEntity>,
     routines: RoutineState, now: LocalDateTime, save: suspend (HealthChange) -> Result<Unit>,
-    retryRoutines: () -> Unit,
+    retryRoutines: () -> Unit, requested: Boolean, slot: String?, opened: () -> Unit,
 ) {
     val rx = remember(plan) { plan.prescription() }
     val today = now.toLocalDate().toString()
@@ -78,6 +65,26 @@ private fun PrescriptionDetails(
     var count by rememberSaveable { mutableIntStateOf(10) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var stop by rememberSaveable { mutableStateOf(false) }
+    var showPlan by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(requested, slot) {
+        if (requested) {
+            val match = history.find { it.slot == slot }
+            if (match != null && match.state == "미확인") selected = match.slot
+            else showPlan = true
+            opened()
+        }
+    }
+    if (showPlan) AlertDialog(
+        onDismissRequest = { showPlan = false },
+        title = { Text("${pet.name} · ${plan.title}") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("${plan.date} ~ ${rx.end} · ${rx.times.joinToString()}")
+            Text(rx.method)
+            if (rx.stopped.isNotEmpty()) Text("처방 중단 · ${rx.stopped.replace('T', ' ')}")
+            else Text("예정 시간이 지나면 투약 여부를 확인할 수 있어요.")
+        } },
+        confirmButton = { TextButton(onClick = { showPlan = false }) { Text("닫기") } },
+    )
     Text(plan.title, style = MaterialTheme.typography.titleMedium)
     Text("${plan.date} ~ ${rx.end} · ${rx.times.joinToString()}")
     Text(rx.method)

@@ -8,6 +8,7 @@ import java.time.temporal.ChronoUnit
 
 internal enum class ReportPart(val label: String) {
     WEIGHT("체중"), DAILY("생활"), PREVENT("예방"), CLINIC("증상·진료"), MEDS("투약"), UPCOMING("다음 일정"),
+    BOOKINGS("병원 예약"),
 }
 
 internal data class ReportScope(val from: LocalDate, val to: LocalDate, val parts: Set<ReportPart>) {
@@ -23,7 +24,7 @@ private val reportStamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
 internal fun visitSummary(
     pet: PetProfile, records: List<CareEntity>, entries: List<HealthEntryEntity>,
-    scope: ReportScope, created: LocalDateTime,
+    scope: ReportScope, created: LocalDateTime, bookings: List<CareDue> = emptyList(),
 ): VisitSummary {
     require(!pet.isArchived && scope.to <= created.toLocalDate())
     val own = entries.filter { it.petId == pet.id }
@@ -113,10 +114,22 @@ internal fun visitSummary(
         }
         section(ReportPart.MEDS, meds)
     }
-    if (ReportPart.UPCOMING in scope.parts) {
+    if (ReportPart.UPCOMING in scope.parts || ReportPart.BOOKINGS in scope.parts) {
         val today = created.toLocalDate().toString()
         val future = mutableListOf<Pair<String, HealthEntryEntity?>>()
-        for (row in own) {
+        if (ReportPart.BOOKINGS in scope.parts) {
+            val zone = ZoneId.systemDefault()
+            bookings.filter {
+                it.routine.petId == pet.id && it.routine.zoneId != null && !it.routine.isHealthAlarm() &&
+                    it.routine.source != "vaccine" && !it.routine.paused
+            }.forEach { booking ->
+                val time = Instant.ofEpochMilli(booking.dueAt).atZone(zone).toLocalDateTime()
+                if (time.toLocalDate() >= created.toLocalDate()) {
+                    future.add("${time.format(reportStamp)} · 병원 예약 · ${booking.routine.title}" to null)
+                }
+            }
+        }
+        if (ReportPart.UPCOMING in scope.parts) for (row in own) {
             val appointment = when {
                 row.kind == VISIT && ReportPart.CLINIC in scope.parts -> row.visit().run {
                     if (followUp >= today) "$followUp $time · 재진 · ${row.title}" else null
@@ -128,14 +141,15 @@ internal fun visitSummary(
             }
             if (appointment != null) future.add(appointment to row)
         }
-        if (ReportPart.PREVENT in scope.parts) {
+        if (ReportPart.UPCOMING in scope.parts && ReportPart.PREVENT in scope.parts) {
             pet.adoptionChecklist.nextVaccinationDate?.takeIf { it.toString() >= today }?.let {
                 future.add("$it · 접종 예정 (종류 미상)" to null)
             }
         }
         val displayed = future.sortedBy { it.first }.take(10)
         displayed.mapNotNullTo(used) { it.second }
-        section(ReportPart.UPCOMING, displayed.map { it.first })
+        section(if (ReportPart.UPCOMING in scope.parts) ReportPart.UPCOMING else ReportPart.BOOKINGS,
+            displayed.map { it.first })
     }
     if (ReportPart.DAILY in scope.parts) {
         val daily = care.filter { it.type != CareType.WEIGHT.name }

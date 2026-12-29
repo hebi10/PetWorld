@@ -21,8 +21,15 @@ internal fun ClinicalSection(
     pet: PetProfile, book: HealthState, routines: RoutineState, records: List<CareEntity>,
     today: LocalDate, store: PetPhotoStore, save: suspend (HealthChange) -> Result<Unit>,
     openSymptom: Boolean, consumed: () -> Unit,
+    requested: String? = null, opened: () -> Unit = {},
 ) {
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(requested) {
+        if (requested != null) {
+            editor = requested
+            opened()
+        }
+    }
     var query by rememberSaveable { mutableStateOf("") }
     var limit by rememberSaveable(query) { mutableIntStateOf(10) }
     LaunchedEffect(openSymptom) {

@@ -103,6 +103,17 @@ class PetHealthSummaryTest {
         assertNull(weightTrendData(listOf(first)).changeGrams)
     }
 
+    @Test fun healthBookOneOffsAreAppointmentsButMedicationIsSeparate() {
+        val today = LocalDate.of(2026, 12, 21)
+        val at = today.atTime(10, 0)
+        fun item(id: String, mask: Int) = CareDue(
+            RoutineEntity("health:$id:0", "cat", id, today.toString(), "10:00", weekdays = mask,
+                source = if (mask == 0) "health" else "health@2026-12-30"),
+            at.toString(), at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), null)
+        val expected = listOf(item("a", 0), item("b", 0))
+        assertEquals(expected, healthAppointments(expected + item("rx", 127), "cat", today))
+    }
+
     @Test fun onlyTheNextThreeHealthEventsAreShownForTheSelectedPet() {
         val today = LocalDate.of(2026, 12, 21)
         val zone = ZoneId.systemDefault()

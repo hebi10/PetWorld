@@ -1,5 +1,6 @@
 package com.haebi.petworld.ui.screens
 
+import com.haebi.petworld.data.isHealthAlarm
 import androidx.compose.material3.LinearProgressIndicator
 import com.haebi.petworld.data.RoutineState
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +66,8 @@ internal fun formatWeightDifference(grams: Long, unit: WeightUnit = WeightUnit.K
 
 internal fun healthAppointments(upcoming: List<CareDue>, petId: String, today: LocalDate): List<CareDue> =
     upcoming.filter {
-        it.routine.petId == petId && (it.routine.zoneId != null || it.routine.source == "vaccine") &&
+        it.routine.petId == petId && (it.routine.zoneId != null || it.routine.source == "vaccine" ||
+            (it.routine.isHealthAlarm() && it.routine.weekdays == 0)) &&
             it.localTime().toLocalDate() >= today
     }.sortedBy { it.dueAt }.take(3)
 
@@ -86,6 +88,7 @@ internal fun PetHealthScreen(
     onSaveChecklist: suspend (AdoptionChecklist) -> Result<Unit>,
     growth: @Composable () -> Unit = {},
     showOverview: Boolean = true,
+    sources: Map<String, String> = emptyMap(),
     healthBook: @Composable () -> Unit = {},
 ) {
     val summary = remember(records) { recentWeightSummary(records) }
@@ -103,7 +106,7 @@ internal fun PetHealthScreen(
             PetSecondaryButton("일정 다시 불러오기", retryRoutines)
         }
         !routines.ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
-        else -> AppointmentPanel(healthAppointments(upcoming, petId, today), onVisit, onEdit)
+        else -> AppointmentPanel(healthAppointments(upcoming, petId, today), onVisit, onEdit, sources)
     }
     HealthWeightSummary(summary, onAddWeight)
     growth()
@@ -134,6 +137,7 @@ private fun AppointmentPanel(
     appointments: List<CareDue>,
     onVisit: () -> Unit,
     onEdit: (RoutineEntity) -> Unit,
+    sources: Map<String, String>,
 ) {
     val allowed = reminderAllowed()
     PetSurfaceCard(Modifier.fillMaxWidth()) {
@@ -153,8 +157,13 @@ private fun AppointmentPanel(
                 if (index > 0) HorizontalDivider()
                 val row = item.routine
                 val date = item.localTime().format(DateTimeFormatter.ofPattern("M월 d일 HH:mm"))
+                val source = sources[row.id] ?: when {
+                    row.source == "vaccine" -> "기존 접종"
+                    row.isHealthAlarm() -> "건강수첩"
+                    else -> "병원 예약"
+                }
                 PetSettingsAction(
-                    label = "$date · ${row.title} · ${row.alertLabel(allowed)}",
+                    label = "$date · $source · ${row.title} · ${row.alertLabel(allowed)}",
                     onClick = { onEdit(row) },
                 )
             }

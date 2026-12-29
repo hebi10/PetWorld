@@ -93,9 +93,7 @@ import com.haebi.petworld.data.PREVENTION
 import com.haebi.petworld.data.MEDICINE
 import com.haebi.petworld.ui.screens.VisitSummarySection
 import com.haebi.petworld.ui.screens.MedicationSection
-import com.haebi.petworld.ui.screens.MedicationToday
 import com.haebi.petworld.data.VISIT
-import com.haebi.petworld.data.visit
 import com.haebi.petworld.data.alarmPrefix
 import com.haebi.petworld.ui.screens.ClinicalSection
 import com.haebi.petworld.ui.components.PetFormOptions
@@ -218,21 +216,32 @@ internal fun PetWorldApp(
     var topic by rememberSaveable { mutableStateOf(HealthTopic.GROWTH) }
     var pendingSymptom by rememberSaveable { mutableStateOf<String?>(null) }
     var healthTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var healthOwner by rememberSaveable { mutableStateOf<String?>(null) }
+    var healthTime by rememberSaveable { mutableStateOf<String?>(null) }
     var healthRetry by remember { mutableStateOf(0) }
     val book = if (current == null) HealthState("") else key(current.id, healthRetry) {
         remember(current.id, healthRetry) { observeHealth(current.id) }
             .collectAsStateWithLifecycle(initialValue = HealthState(current.id)).value
     }
-    LaunchedEffect(book, healthTarget) {
-        val id = healthTarget
-        if (id != null && book.ready) {
-            book.entries.firstOrNull { id.startsWith(it.alarmPrefix()) }?.let { entry ->
-                topic = when (entry.kind) {
-                    VISIT -> HealthTopic.CLINIC
-                    MEDICINE -> HealthTopic.MEDS
-                    else -> HealthTopic.PREVENTION_BOOK
-                }
-                healthTarget = null
+    fun clearHealthTarget() {
+        healthTarget = null
+        healthOwner = null
+        healthTime = null
+    }
+    val requested = remember(book, healthOwner, healthTarget) {
+        val target = healthTarget
+        if (target == null || book.petId != healthOwner || !book.ready) null else book.entries.find {
+            it.petId == healthOwner && (it.id == target || target.startsWith(it.alarmPrefix()))
+        }
+    }
+    LaunchedEffect(tab, book, healthTarget, healthOwner) {
+        if (tab != PrimaryTab.HEALTH) clearHealthTarget()
+        else if (book.ready && healthOwner == book.petId) {
+            topic = when (requested?.kind) {
+                VISIT -> HealthTopic.CLINIC
+                MEDICINE -> HealthTopic.MEDS
+                PREVENTION -> HealthTopic.PREVENTION_BOOK
+                else -> { clearHealthTarget(); topic }
             }
         }
     }
@@ -259,6 +268,14 @@ internal fun PetWorldApp(
     var completions by rememberSaveable { mutableStateOf(false) }
     var allPets by rememberSaveable { mutableStateOf(false) }
     val allHome = allPets && tab == PrimaryTab.HOME && petState.activeProfiles.size > 1
+    fun openHealth(petId: String, id: String, slot: String? = null) {
+        if (petId != current?.id) onSelectPet(petId)
+        healthOwner = petId
+        healthTarget = id
+        healthTime = slot
+        allPets = false
+        tab = PrimaryTab.HEALTH
+    }
     var pickForRecord by rememberSaveable { mutableStateOf(false) }
     var pendingType by rememberSaveable { mutableStateOf<CareType?>(null) }
     var targetPet by rememberSaveable { mutableStateOf<String?>(null) }
@@ -310,10 +327,13 @@ internal fun PetWorldApp(
                     it.routine.notify && it.routine.confirmed
             }
             if (match != null) {
-                onSelectPet(reminder.petId)
-                allPets = false
-                tab = if (match.routine.isHealthAlarm()) PrimaryTab.HEALTH else PrimaryTab.HOME
-                if (match.routine.isHealthAlarm()) healthTarget = match.routine.id
+                if (match.routine.isHealthAlarm()) {
+                    openHealth(reminder.petId, match.routine.id, match.scheduledAt)
+                } else {
+                    onSelectPet(reminder.petId)
+                    allPets = false
+                    tab = PrimaryTab.HOME
+                }
             }
             consumeReminder()
         }
@@ -774,28 +794,10 @@ internal fun PetWorldApp(
                                     profiles = petState.activeProfiles,
                                     recent = recent,
                                     schedule = {
-                                        if (!allHome) {
-                                            MedicationToday(book.entries, now.atZone(zone).toLocalDateTime()) {
-                                                topic = HealthTopic.MEDS
-                                                tab = PrimaryTab.HEALTH
-                                            }
-                                            val visits = book.entries.filter { it.kind == VISIT }
-                                                .map { it.visit().followUp to it.title }
-                                                .filter { it.first.isNotBlank() && it.first >= today.toString() }
-                                            visits.minByOrNull { it.first }?.let { visit ->
-                                                PetSecondaryButton("재진 예정 · ${visit.first} ${visit.second}", {
-                                                    topic = HealthTopic.CLINIC
-                                                    tab = PrimaryTab.HEALTH
-                                                })
-                                            }
-                                            val plans = book.entries.filter { it.kind == PREVENTION && it.prevention().status == "예정" }
-                                            val (past, ahead) = plans.partition { it.date < today.toString() }
-                                            listOfNotNull(past.maxByOrNull { it.date }, ahead.minByOrNull { it.date }).forEach { next ->
-                                                val label = if (next.date < today.toString()) "실시 여부 확인" else "예방 일정"
-                                                PetSecondaryButton("$label · ${next.date} ${next.title}", {
-                                                    topic = HealthTopic.PREVENTION_BOOK
-                                                    tab = PrimaryTab.HEALTH
-                                                })
+                                        val books = if (!allHome) listOf(book) else petState.activeProfiles.map { pet ->
+                                            if (pet.id == current.id) book else key(pet.id, healthRetry) {
+                                                remember(pet.id, healthRetry) { observeHealth(pet.id) }
+                                                    .collectAsStateWithLifecycle(initialValue = HealthState(pet.id)).value
                                             }
                                         }
                                         TodayCare(
@@ -807,6 +809,9 @@ internal fun PetWorldApp(
                                             onFirstSchedule = {
                                                 openSchedule(if (allHome) RoutinePage.MANAGE else RoutinePage.SUGGEST, current.id)
                                             },
+                                            books = books, now = now.atZone(zone).toLocalDateTime(),
+                                            retryHealth = { healthRetry++ },
+                                            onHealth = { task -> openHealth(task.entry.petId, task.entry.id, task.at.toString()) },
                                         )
                                     },
                                     onAddType = { quick(it) },
@@ -823,55 +828,70 @@ internal fun PetWorldApp(
                             }
                             PrimaryTab.RECORDS -> Unit
                             PrimaryTab.HEALTH -> CompositionLocalProvider(LocalCareInputs provides careInputs) {
-                            PetHealthScreen(
-                                upcoming = due,
-                                routines = routines,
-                                retryRoutines = retryRoutines,
-                                today = today,
-                                onVisit = { openSchedule(RoutinePage.VISIT, current.id) },
-                                onEdit = { openSchedule(RoutinePage.EDIT, it.petId, it.id) },
-                                petName = current.name,
-                                petId = current.id,
-                                checklist = current.adoptionChecklist,
-                                onSaveChecklist = { onSaveAdoptionChecklist(current.id, it) },
-                                records = records,
-                                onAddWeight = { startCare(CareType.WEIGHT) },
-                                growth = {
-                                    if (book.ready) key(current.id) {
-                                        GrowthSection(current, book.growth, records, today, book.entries) {
-                                            saveHealth(HealthChange(it, book.growth))
+                                PetHealthScreen(
+                                    upcoming = allDue,
+                                    sources = remember(book.entries) {
+                                        book.entries.filter { it.kind == PREVENTION || it.kind == VISIT }.associate {
+                                            (it.alarmPrefix() + "0") to if (it.kind == VISIT) "재진" else it.prevention().category
                                         }
-                                    }
-                                },
-                                showOverview = topic == HealthTopic.GROWTH,
-                                healthBook = {
-                                    when {
-                                        book.failed -> PetSecondaryButton("건강수첩 다시 불러오기", { healthRetry++ })
-                                        !book.ready -> CircularProgressIndicator()
-                                        else -> key(current.id) {
-                                            PetFormOptions("건강수첩", HealthTopic.entries, topic, { it.label }) {
-                                                topic = it
-                                            }
-                                            when (topic) {
-                                                HealthTopic.GROWTH -> Unit
-                                                HealthTopic.REPORT -> VisitSummarySection(
-                                                    current, book.entries, records, today, photoStore, { careDetailId = it })
-                                                HealthTopic.MEDS -> MedicationSection(
-                                                    retryRoutines,
-                                                    current, book, routines, now.atZone(zone).toLocalDateTime(), saveHealth)
-                                                HealthTopic.CLINIC -> ClinicalSection(
-                                                    retryRoutines,
-                                                    current, book, routines, records, today, photoStore, saveHealth,
-                                                    pendingSymptom == current.id, { pendingSymptom = null })
-                                                HealthTopic.PREVENTION_BOOK -> PreventionSection(
-                                                    retryRoutines,
-                                                    current, book, routines, today, photoStore, records, saveHealth)
+                                    },
+                                    routines = routines,
+                                    retryRoutines = retryRoutines,
+                                    today = today,
+                                    onVisit = { openSchedule(RoutinePage.VISIT, current.id) },
+                                    onEdit = {
+                                        if (it.isHealthAlarm()) openHealth(it.petId, it.id)
+                                        else openSchedule(RoutinePage.EDIT, it.petId, it.id)
+                                    },
+                                    petName = current.name,
+                                    petId = current.id,
+                                    checklist = current.adoptionChecklist,
+                                    onSaveChecklist = { onSaveAdoptionChecklist(current.id, it) },
+                                    records = records,
+                                    onAddWeight = { startCare(CareType.WEIGHT) },
+                                    growth = {
+                                        if (book.ready) key(current.id) {
+                                            GrowthSection(current, book.growth, records, today, book.entries) {
+                                                saveHealth(HealthChange(it, book.growth))
                                             }
                                         }
-                                    }
-                                },
-                                onViewRecord = { careDetailId = it },
-                            )
+                                    },
+                                    showOverview = topic == HealthTopic.GROWTH,
+                                    healthBook = {
+                                        when {
+                                            book.failed -> PetSecondaryButton("건강수첩 다시 불러오기", { healthRetry++ })
+                                            !book.ready -> CircularProgressIndicator()
+                                            else -> key(current.id) {
+                                                PetFormOptions("건강수첩", HealthTopic.entries, topic, { it.label }) {
+                                                    clearHealthTarget()
+                                                    topic = it
+                                                }
+                                                when (topic) {
+                                                    HealthTopic.GROWTH -> Unit
+                                                    HealthTopic.REPORT -> VisitSummarySection(
+                                                        current, book.entries, records, today, photoStore, { careDetailId = it },
+                                                        if (routines.ready && !routines.failed) due.filter {
+                                                            it.routine.petId == current.id && it.routine.zoneId != null
+                                                        } else null)
+                                                    HealthTopic.MEDS -> MedicationSection(
+                                                        retryRoutines,
+                                                        current, book, routines, now.atZone(zone).toLocalDateTime(), saveHealth,
+                                                        requested?.takeIf { it.kind == MEDICINE }?.id, healthTime, ::clearHealthTarget)
+                                                    HealthTopic.CLINIC -> ClinicalSection(
+                                                        retryRoutines,
+                                                        current, book, routines, records, today, photoStore, saveHealth,
+                                                        pendingSymptom == current.id, { pendingSymptom = null },
+                                                        requested?.takeIf { it.kind == VISIT }?.id, ::clearHealthTarget)
+                                                    HealthTopic.PREVENTION_BOOK -> PreventionSection(
+                                                        retryRoutines,
+                                                        current, book, routines, today, photoStore, records, saveHealth,
+                                                        requested?.takeIf { it.kind == PREVENTION }?.id, ::clearHealthTarget)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onViewRecord = { careDetailId = it },
+                                )
                             }
                             PrimaryTab.INSIGHTS -> CareStatisticsScreen(
                                 petName = current.name,
@@ -1022,6 +1042,7 @@ internal fun PetWorldApp(
             onSelect = {
                 if (pickForRecord) recordFor(it, pendingType) else {
                     allPets = false
+                    clearHealthTarget()
                     onSelectPet(it)
                 }
                 careDetailId = null

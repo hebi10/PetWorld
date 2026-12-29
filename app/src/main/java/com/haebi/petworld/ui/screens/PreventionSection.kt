@@ -21,8 +21,15 @@ internal fun PreventionSection(
     retryRoutines: () -> Unit,
     pet: PetProfile, book: HealthState, routines: RoutineState, today: LocalDate,
     store: PetPhotoStore, records: List<CareEntity>, save: suspend (HealthChange) -> Result<Unit>,
+    requested: String? = null, opened: () -> Unit = {},
 ) {
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(requested) {
+        if (requested != null) {
+            editId = requested
+            opened()
+        }
+    }
     var limit by rememberSaveable { mutableIntStateOf(12) }
     val legacy = pet.adoptionChecklist.nextVaccinationDate?.toString()
     val list = remember(book.entries) {

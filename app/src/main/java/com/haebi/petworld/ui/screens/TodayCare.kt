@@ -60,14 +60,23 @@ internal fun TodayCare(
     onManage: () -> Unit, onRetry: () -> Unit, onChange: ChangeRoutine,
     onEdit: (RoutineEntity) -> Unit, onRecord: (String) -> Unit,
     onFirstSchedule: () -> Unit,
+    books: List<HealthState>, now: LocalDateTime, retryHealth: () -> Unit,
+    onHealth: (HealthTask) -> Unit,
 ) {
     val ids = selectedId?.let { listOf(it) } ?: profiles.map { it.id }
     val due = allDue.filter { it.routine.petId in ids }
     val scheduled = due.filter { it.localTime().toLocalDate() == today }
+    val agenda = remember(books, now) { healthAgenda(books, now) }
+    val booksReady = books.size == ids.size && books.all { it.ready && !it.failed }
+    val pending = agenda.filter { it.at.toLocalDate() == today }
+    val overdue = agenda.filter { it.at.toLocalDate() < today }
+    val upcoming = agenda.firstOrNull { it.at.toLocalDate() > today }
+    val todayItems = (scheduled.map { it.localTime() to it } + pending.map { it.at to it }).sortedBy { it.first }
     val done = state.events.filter {
         !it.routineId.startsWith("health:") && it.petId in ids && it.scheduledAt.take(10) == today.toString() && it.status != "PENDING"
     }
     val next = due.firstOrNull { it.localTime().toLocalDate() > today }
+    val showEmptyNote = booksReady && overdue.isEmpty()
     var expanded by rememberSaveable(ids) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
@@ -85,13 +94,24 @@ internal fun TodayCare(
             Text("오늘의 돌봄", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             TextButton(onClick = onManage) { Text("일정 관리") }
         }
+        @Composable
+        fun task(item: HealthTask) {
+            val pet = profiles.firstOrNull { it.id == item.entry.petId } ?: return
+            val time = item.at.format(if (item.at.toLocalDate() == today) shortTime else datedTime)
+            PetSettingsAction(
+                label = "$time · ${pet.identity(profiles)} · ${item.label} · ${item.entry.title}",
+                onClick = { onHealth(item) },
+            )
+        }
+        if (books.any { it.failed }) PetSecondaryButton("건강 일정 다시 불러오기", retryHealth)
+        else if (!booksReady) LinearProgressIndicator(Modifier.fillMaxWidth())
         when {
             state.failed -> PetSecondaryButton("일정 다시 불러오기", onRetry)
             !state.ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            scheduled.isEmpty() -> {
+            todayItems.isEmpty() && (showEmptyNote || next != null) -> {
                 val hasPlan = hasCareSchedules(profiles, selectedId, state.rows)
                 val finished = done.isNotEmpty()
-                val first = !finished && next == null && !hasPlan
+                val first = !finished && next == null && upcoming == null && !hasPlan
                 val largeText = LocalDensity.current.fontScale >= 1.3f
                 val note = when {
                     finished && done.all { it.status == "DONE" } -> "오늘 할 일을 모두 마쳤어요."
@@ -105,8 +125,10 @@ internal fun TodayCare(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
                 ) {
-                    if (!largeText && !finished) Icon(PetIcons.Calendar, contentDescription = null)
-                    Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (showEmptyNote) {
+                        if (!largeText && !finished) Icon(PetIcons.Calendar, contentDescription = null)
+                        Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (first) {
                         PetPrimaryButton("첫 돌봄 만들기", onFirstSchedule)
                     } else if (next != null) {
@@ -118,23 +140,41 @@ internal fun TodayCare(
                 }
             }
             else -> {
-                scheduled.take(if (expanded) scheduled.size else 3).forEach { item ->
-                    val pet = profiles.first { it.id == item.routine.petId }
-                    key(item.routine.id, item.scheduledAt) {
-                        DueRow(item, if (selectedId == null) pet.identity(profiles) else null, saving, ::update,
-                            onEdit = { onEdit(item.routine) }, onRecord = { onRecord(pet.id) })
+                todayItems.take(if (expanded) todayItems.size else 3).forEach { (_, item) ->
+                    when (item) {
+                        is HealthTask -> key(item.entry.id, item.at) { task(item) }
+                        is CareDue -> {
+                            val pet = profiles.first { it.id == item.routine.petId }
+                            key(item.routine.id, item.scheduledAt) {
+                                DueRow(item, if (selectedId == null) pet.identity(profiles) else null, saving, ::update,
+                                    onEdit = { onEdit(item.routine) }, onRecord = { onRecord(pet.id) })
+                            }
+                        }
                     }
                 }
-                if (scheduled.size > 3) TextButton(onClick = { expanded = !expanded }) {
-                    Text(if (expanded) "접기" else "남은 ${scheduled.size}건 모두 보기")
+                if (todayItems.size > 3) TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "접기" else "남은 ${todayItems.size}건 모두 보기")
                 }
             }
+        }
+        if (state.failed || !state.ready) pending.forEach { task(it) }
+        if (overdue.isNotEmpty()) {
+            var more by rememberSaveable(ids) { mutableStateOf(false) }
+            Text("지난 일정 확인 · ${overdue.size}건", style = MaterialTheme.typography.titleMedium)
+            overdue.asReversed().take(if (more) overdue.size else 1).forEach { task(it) }
+            if (overdue.size > 1) TextButton(onClick = { more = !more }) {
+                Text(if (more) "접기" else "지난 일정 모두 보기")
+            }
+        }
+        if (upcoming != null) {
+            Text("다음 건강 일정", style = MaterialTheme.typography.titleMedium)
+            task(upcoming)
         }
         if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
         if (done.isNotEmpty()) {
             var showDone by rememberSaveable(ids) { mutableStateOf(false) }
             TextButton(onClick = { showDone = !showDone }) {
-                Text("완료 ${done.count { it.status == "DONE" }} · 건너뜀 ${done.count { it.status == "SKIPPED" }}  " +
+                Text("일반 돌봄 완료 ${done.count { it.status == "DONE" }} · 건너뜀 ${done.count { it.status == "SKIPPED" }}  " +
                     if (showDone) "접기" else "보기")
             }
             if (showDone) done.forEach { event ->

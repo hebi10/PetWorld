@@ -27,12 +27,13 @@ import kotlinx.coroutines.withContext
 internal fun VisitSummarySection(
     pet: PetProfile, entries: List<HealthEntryEntity>, records: List<CareEntity>, today: LocalDate,
     photoStore: PetPhotoStore, viewCare: (String) -> Unit,
+    bookings: List<CareDue>? = emptyList(),
 ) {
     var days by rememberSaveable { mutableIntStateOf(30) }
     var from by rememberSaveable { mutableStateOf(today.minusDays(29).toString()) }
     var to by rememberSaveable { mutableStateOf(today.toString()) }
-    var selected by rememberSaveable { mutableStateOf(ReportPart.entries.filter { it != ReportPart.UPCOMING }.map { it.name }) }
-    var preview by remember(pet, entries, records) { mutableStateOf<VisitSummary?>(null) }
+    var selected by rememberSaveable { mutableStateOf(ReportPart.entries.filter { it != ReportPart.UPCOMING && it != ReportPart.BOOKINGS }.map { it.name }) }
+    var preview by remember(pet, entries, records, bookings) { mutableStateOf<VisitSummary?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -61,14 +62,15 @@ internal fun VisitSummarySection(
                 }
             }
         }
-        if (ReportPart.UPCOMING.name in selected) {
-            Text("다음 일정은 조회 기간과 별도로 선택한 예방·진료의 오늘 이후 예정 10건을 표시해요.")
+        if (ReportPart.UPCOMING.name in selected || ReportPart.BOOKINGS.name in selected) {
+            Text("다음 일정에는 선택한 예방·진료의 예정일이 들어가요. 병원 예약은 별도 선택하며 오늘부터 날짜순으로 최대 10건을 보여 줘요.")
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         PetPrimaryButton(if (busy) "준비 중" else "요약 만들기", {
             error = null
             when {
                 from > to || to > today.toString() -> error = "시작일부터 오늘까지의 기간을 선택해 주세요."
+                ReportPart.BOOKINGS.name in selected && bookings == null -> error = "병원 일정을 확인한 뒤 다시 시도해 주세요."
                 selected.none { it != ReportPart.UPCOMING.name } -> error = "포함할 기록을 하나 이상 선택해 주세요."
                 else -> {
                     busy = true
@@ -76,7 +78,7 @@ internal fun VisitSummarySection(
                     scope.launch {
                         try {
                             preview = withContext(Dispatchers.Default) {
-                                visitSummary(pet, records, entries, options, LocalDateTime.now())
+                                visitSummary(pet, records, entries, options, LocalDateTime.now(), bookings.orEmpty())
                             }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
