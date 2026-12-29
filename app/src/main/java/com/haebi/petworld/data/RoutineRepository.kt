@@ -6,6 +6,8 @@ import com.haebi.petworld.data.room.*
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.withLock
 
+internal data class HealthReminderState(val enabled: Boolean = false, val time: String? = null)
+
 internal data class RoutineState(
     val rows: List<RoutineEntity> = emptyList(),
     val events: List<OccurrenceEntity> = emptyList(),
@@ -13,6 +15,12 @@ internal data class RoutineState(
     val ready: Boolean = false,
     val failed: Boolean = false,
 ) {
+    fun healthReminder(matches: (RoutineEntity) -> Boolean): HealthReminderState? {
+        if (!ready || failed) return null
+        val active = rows.filter { !it.paused && matches(it) }
+        return HealthReminderState(active.any { it.notify && it.confirmed }, active.firstOrNull()?.time)
+    }
+
     fun suggestions(pet: PetProfile) = suggestionsFor(pet,
         (hidden.filter { it.petId == pet.id }.map { it.source } +
             rows.filter { it.petId == pet.id }.mapNotNull { it.source }).toSet())

@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.haebi.petworld.data.HealthReminderState
 import com.haebi.petworld.data.PetPhotoStore
 import com.haebi.petworld.reminders.CareReminders
 import com.haebi.petworld.reminders.rememberReminderPermission
@@ -283,5 +284,30 @@ internal fun HealthDialog(
         dismissButton = {
             TextButton(onClick = { close() }, enabled = !saving) { Text("취소") }
         },
+    )
+}
+
+
+@Composable
+internal fun healthReminderLabel(reminder: HealthReminderState?, failed: Boolean): String = when {
+    reminder == null && failed -> "알림 상태를 불러오지 못했어요."
+    reminder == null -> "알림 상태 확인 중"
+    reminder.enabled && reminderAllowed() -> "알림 켜짐"
+    else -> "알림 꺼짐"
+}
+
+@Composable
+internal fun HealthReminderUnavailableDialog(failed: Boolean, retry: () -> Unit, close: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("기존 알림 확인") },
+        text = {
+            Text(if (failed) "일정을 불러오지 못했어요. 다시 불러온 뒤 기록을 수정해 주세요."
+                else "일정과 알림 설정을 불러오고 있어요.")
+        },
+        confirmButton = {
+            if (failed) TextButton(onClick = retry) { Text("다시 불러오기") }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("취소") } },
     )
 }

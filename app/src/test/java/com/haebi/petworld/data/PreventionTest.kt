@@ -1,5 +1,6 @@
 package com.haebi.petworld.data
 
+import com.haebi.petworld.data.room.RoutineEntity
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,6 +25,22 @@ class PreventionTest {
         assertFalse(healthSchedules(moved, false).single().notify)
         assertEquals(date, other.startDate)
         assertTrue(healthSchedules(plan.copy(status = "취소").row("p", "백신 A", date), true).isEmpty())
+    }
+
+
+    @Test fun unknownSchedulesDoNotSupplyOffOrReplaceTheSavedReminderTime() {
+        val item = plan.row("p", "백신 A", date)
+        val confirmed = healthSchedules(item, true).single()
+        val matches: (RoutineEntity) -> Boolean = { it.id == confirmed.id }
+        assertNull(RoutineState().healthReminder(matches))
+        assertNull(RoutineState(rows = listOf(confirmed), failed = true).healthReminder(matches))
+        assertEquals(HealthReminderState(), RoutineState(ready = true).healthReminder(matches))
+        assertEquals(HealthReminderState(), RoutineState(
+            rows = listOf(confirmed.copy(paused = true)), ready = true).healthReminder(matches))
+        assertEquals(HealthReminderState(true, "09:30"),
+            RoutineState(rows = listOf(confirmed), ready = true).healthReminder(matches))
+        assertEquals(HealthReminderState(false, "09:30"),
+            RoutineState(rows = listOf(confirmed.copy(confirmed = false)), ready = true).healthReminder(matches))
     }
 
     @Test fun actualDayAndNextAppointmentAreIndependent() {
