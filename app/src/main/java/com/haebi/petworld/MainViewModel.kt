@@ -103,7 +103,7 @@ class MainViewModel(
     private val care: CareRepository,
 ) : ViewModel() {
     private val database = PetWorldDatabase.get(appContext)
-    private val health = HealthRepository(database)
+    private val health = HealthRepository(database, pets.photoStore)
     internal fun observeHealth(petId: String): Flow<HealthState> =
         database.healthDao().watch(petId).map { HealthState(petId, it, ready = true) }
             .catch { error ->
@@ -114,6 +114,8 @@ class MainViewModel(
     internal suspend fun saveHealth(change: HealthChange): Result<Unit> = resultUnlessCancelled {
         check(!restoring.value && !recoveryBlocked.value)
         health.save(change)
+        if (change.legacyDate != null) pets.refresh()
+        CareReminders.reconcile(appContext)
     }
 
     private val routines = RoutineRepository(database)

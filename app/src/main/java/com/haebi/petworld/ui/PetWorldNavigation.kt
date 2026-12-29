@@ -86,6 +86,12 @@ import com.haebi.petworld.R
 import com.haebi.petworld.data.AdoptionChecklist
 import com.haebi.petworld.data.HealthChange
 import com.haebi.petworld.data.HealthState
+import com.haebi.petworld.data.isHealthAlarm
+import com.haebi.petworld.data.prevention
+import com.haebi.petworld.data.PREVENTION
+import com.haebi.petworld.ui.components.PetFormOptions
+import com.haebi.petworld.ui.screens.HealthTopic
+import com.haebi.petworld.ui.screens.PreventionSection
 import com.haebi.petworld.ui.screens.GrowthSection
 import com.haebi.petworld.data.RoutineState
 import com.haebi.petworld.data.upcomingCare
@@ -199,6 +205,7 @@ internal fun PetWorldApp(
     var statisticsRange by rememberSaveable { mutableStateOf(CareRange.THIRTY) }
     val ready = petState.loadStatus == PetLoadStatus.Ready
     val current = petState.activePet
+    var topic by rememberSaveable { mutableStateOf(HealthTopic.GROWTH) }
     var healthRetry by remember { mutableStateOf(0) }
     val book = if (current == null) HealthState("") else key(current.id, healthRetry) {
         remember(current.id, healthRetry) { observeHealth(current.id) }
@@ -217,9 +224,10 @@ internal fun PetWorldApp(
         }
     }
     val zone = ZoneId.systemDefault()
-    val due = remember(petState.profiles, routines, now, zone) {
+    val allDue = remember(petState.profiles, routines, now, zone) {
         upcomingCare(petState.activeProfiles, routines.rows, routines.events, now, zone)
     }
+    val due = allDue.filterNot { it.routine.isHealthAlarm() }
     var routinePage by rememberSaveable { mutableStateOf<RoutinePage?>(null) }
     var routinePet by rememberSaveable { mutableStateOf("") }
     var routineId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -269,9 +277,9 @@ internal fun PetWorldApp(
     val freeToNavigate = ready && careInputs.isEmpty() && !restoring && backupUi.stage == BackupStage.Idle &&
         !showEditor && !showManager && !showSwitcher && routinePage == null &&
         !choosingCareType && careEditorType == null && careDetailId == null && targetPet == null
-    LaunchedEffect(reminder, freeToNavigate, routines, due) {
+    LaunchedEffect(reminder, freeToNavigate, routines, allDue) {
         if (reminder != null && freeToNavigate && routines.ready) {
-            val match = due.find {
+            val match = allDue.find {
                 it.routine.id == reminder.routineId && it.routine.petId == reminder.petId &&
                     it.scheduledAt == reminder.scheduledAt && it.occurrence?.notifiedAt != null &&
                     it.routine.notify && it.routine.confirmed
@@ -279,7 +287,8 @@ internal fun PetWorldApp(
             if (match != null) {
                 onSelectPet(reminder.petId)
                 allPets = false
-                tab = PrimaryTab.HOME
+                tab = if (match.routine.isHealthAlarm()) PrimaryTab.HEALTH else PrimaryTab.HOME
+                if (match.routine.isHealthAlarm()) topic = HealthTopic.PREVENTION_BOOK
             }
             consumeReminder()
         }
@@ -733,6 +742,16 @@ internal fun PetWorldApp(
                                     profiles = petState.activeProfiles,
                                     recent = recent,
                                     schedule = {
+                                        if (!allHome) {
+                                            val plans = book.entries.filter { it.kind == PREVENTION && it.prevention().status == "예정" }
+                                            plans.minByOrNull { it.date }?.let { next ->
+                                                val label = if (next.date < today.toString()) "실시 여부 확인" else "예방 일정"
+                                                PetSecondaryButton("$label · ${next.date} ${next.title}", {
+                                                    topic = HealthTopic.PREVENTION_BOOK
+                                                    tab = PrimaryTab.HEALTH
+                                                })
+                                            }
+                                        }
                                         TodayCare(
                                             petState.activeProfiles, if (allHome) null else current.id,
                                             routines, due, today, { openSchedule(RoutinePage.MANAGE, current.id) },
@@ -770,13 +789,27 @@ internal fun PetWorldApp(
                                 onSaveChecklist = { onSaveAdoptionChecklist(current.id, it) },
                                 records = records,
                                 onAddWeight = { startCare(CareType.WEIGHT) },
+                                growth = {
+                                    if (book.ready) key(current.id) {
+                                        GrowthSection(current, book.growth, records, today) {
+                                            saveHealth(HealthChange(it, book.growth))
+                                        }
+                                    }
+                                },
+                                showOverview = topic == HealthTopic.GROWTH,
                                 healthBook = {
                                     when {
                                         book.failed -> PetSecondaryButton("건강수첩 다시 불러오기", { healthRetry++ })
                                         !book.ready -> CircularProgressIndicator()
                                         else -> key(current.id) {
-                                            GrowthSection(current, book.growth, records, today) {
-                                                saveHealth(HealthChange(it, book.growth))
+                                            PetFormOptions("건강수첩", HealthTopic.entries, topic, { it.label }) {
+                                                topic = it
+                                            }
+                                            when (topic) {
+                                                HealthTopic.GROWTH -> Unit
+                                                HealthTopic.PREVENTION_BOOK -> PreventionSection(
+                                                    retryRoutines,
+                                                    current, book, routines, today, photoStore, saveHealth)
                                             }
                                         }
                                     }

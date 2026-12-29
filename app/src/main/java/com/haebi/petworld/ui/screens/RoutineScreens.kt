@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import com.haebi.petworld.data.isHealthAlarm
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -172,7 +173,7 @@ internal fun RoutineScreen(
                 }
             }
             else -> {
-                val rows = schedulesFor(pet, state.rows)
+                val rows = schedulesFor(pet, state.rows).filterNot { it.isHealthAlarm() }
                 val editing = rows.find { it.id == editId }
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget),
