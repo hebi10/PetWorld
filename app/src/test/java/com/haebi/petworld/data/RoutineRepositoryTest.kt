@@ -15,6 +15,27 @@ import java.time.LocalDate
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class RoutineRepositoryTest {
+    @Test fun reviewRestoredAlarmsRequiresExplicitSelectionAndCurrentSnapshot() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(),
+            PetWorldDatabase::class.java).build()
+        try {
+            val pet = PetProfile("p", "나비", PetSpecies.CAT, createdAt = 1, updatedAt = 1)
+            db.petDao().insert(pet.toEntity())
+            val date = LocalDate.now().plusDays(1).toString()
+            val pending = Prevention("접종", "1차", "", "", "예정", "10:00").row("p", "접종 A", date)
+            HealthRepository(db).save(HealthChange(pending, notify = true))
+            val other = RoutineEntity("other", "p", "일반", date, "11:00", notify = true)
+            db.routineDao().putRoutine(other)
+            db.routineDao().disarm("p")
+            val consent = RoutineChange.Reconfirm(db.routineDao().routines().single { it.isHealthAlarm() })
+            val repo = RoutineRepository(db)
+            assertTrue(runCatching { repo.apply(RoutineChange.Reconfirm(other.copy(title = "오래된 값"))) }.isFailure)
+            repo.apply(consent)
+            assertEquals(listOf("접종 A"), db.routineDao().routines().filter { it.confirmed }.map { it.title })
+            assertTrue(runCatching { repo.apply(consent) }.isFailure)
+        } finally { db.close() }
+    }
+
     @Test fun transactionsProtectPetIdentityAndActualMeasurements() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(app, PetWorldDatabase::class.java).build()

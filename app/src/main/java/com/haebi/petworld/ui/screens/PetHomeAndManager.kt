@@ -509,6 +509,7 @@ fun PetManagerScreen(
     onArchivedChange: suspend (String, Boolean) -> Result<Unit>,
     onDelete: suspend (String) -> Result<Unit>,
     recordCounts: Map<String, Int>,
+    healthCounts: Map<String, Int>,
     scheduleCounts: Map<String, Int>,
     recordsLoaded: Boolean,
     onBack: () -> Unit,
@@ -655,9 +656,15 @@ fun PetManagerScreen(
             text = {
                 Text(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
-                    text = if (deleteStage == 1)
-                        "${target.identity(profiles)}의 프로필, 사진, 일정 ${scheduleCounts[target.id] ?: 0}건 및 연결된 기록 ${recordCounts[target.id] ?: 0}건이 함께 영구 삭제됩니다. 기록을 남기려면 취소한 후 보관해 주세요."
-                    else "${target.identity(profiles)}의 기록 ${recordCounts[target.id] ?: 0}건과 일정 ${scheduleCounts[target.id] ?: 0}건을 포함한 모든 데이터를 삭제합니다. 복구할 수 없습니다."
+                    text = if (!recordsLoaded) "건수를 불러올 때까지 삭제할 수 없어요."
+                    else buildString {
+                        append(target.identity(profiles))
+                        append("\n생활 기록 ${recordCounts[target.id] ?: 0}건")
+                        append("\n건강수첩 ${healthCounts[target.id] ?: 0}건")
+                        append("\n일정 ${scheduleCounts[target.id] ?: 0}건")
+                        append("\n\n프로필과 위 내용, 첨부 사진을 함께 영구 삭제합니다.")
+                        append(if (deleteStage == 1) " 기록을 남기려면 취소한 뒤 보관해 주세요." else " 복구할 수 없습니다.")
+                    }
                 )
             },
             confirmButton = {

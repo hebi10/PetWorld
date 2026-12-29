@@ -118,12 +118,14 @@ private fun PrescriptionDetails(
                 val detail = listOf(event.actual.replace('T', ' '), event.owner, event.note)
                     .filter { it.isNotBlank() }.joinToString(" · ")
                 if (detail.isNotBlank()) Text(detail)
+                TextButton(onClick = { selected = dose.slot }) { Text("기록 정정 · 이력 보기") }
             }
         }
     }
     if (expand && filter && missed.size > count) TextButton(onClick = { count += 10 }) { Text("미확인 더 보기") }
     selected?.let { slot ->
-        DoseEditor(pet, plan, slot, save) { selected = null }
+        val original = entries.find { it.kind == DOSE && it.id == doseKey(plan.id, slot) }
+        DoseEditor(pet, plan, slot, original, save) { selected = null }
     }
     if (settings) {
         if (reminder == null) {

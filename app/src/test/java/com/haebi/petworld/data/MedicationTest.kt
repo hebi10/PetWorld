@@ -38,6 +38,25 @@ class MedicationTest {
         assertTrue(runCatching { validateDoses(listOf(plan, damaged)) }.isFailure)
     }
 
+    @Test fun correctionsReplaceTheSameSlotAndRetainEarlierValuesAndReasons() {
+        val slot = plan.slots().first()
+        val skipped = doseRow(plan, slot, "건너뜀", "", "가족", "초기 메모")
+        val done = doseRow(plan, slot, "실시", slot, "보호자", "확인")
+        val first = done.correcting(skipped, "입력 실수")
+        val second = skipped.correcting(first, "실제 기록 대조")
+        val changes = second.corrections()
+        assertEquals(listOf("건너뜀", "실시"), changes.map { it.before.status })
+        assertEquals(listOf("입력 실수", "실제 기록 대조"), changes.map { it.reason })
+        assertEquals("초기 메모", changes.first().before.note)
+        assertEquals(slot, changes.last().before.actual)
+        assertTrue(runCatching { done.correcting(skipped, "   ") }.isFailure)
+        assertTrue(runCatching { done.copy(petId = "b").correcting(skipped, "오류") }.isFailure)
+        val history = doseHistory(plan, listOf(second), LocalDateTime.parse("2026-02-04T00:00"))
+        assertEquals(6, history.size)
+        assertEquals("건너뜀", history.first().state)
+        assertEquals(5, history.count { it.state == "미확인" })
+    }
+
     @Test fun noAlertsOutsideRangeOrAfterStop() {
         val rows = healthSchedules(plan, true)
         val zone = ZoneId.of("Asia/Seoul")

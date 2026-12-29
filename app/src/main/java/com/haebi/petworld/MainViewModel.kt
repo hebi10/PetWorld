@@ -104,6 +104,11 @@ class MainViewModel(
 ) : ViewModel() {
     private val database = PetWorldDatabase.get(appContext)
     private val health = HealthRepository(database, pets.photoStore)
+    internal val healthCounts: Flow<Map<String, Int>?> = database.healthDao().watchCounts()
+        .map<List<com.haebi.petworld.data.room.CarePetCount>, Map<String, Int>?> { rows ->
+            rows.associate { it.petId to it.recordCount }
+        }.catch { emit(null) }
+
     internal fun observeHealth(petId: String): Flow<HealthState> =
         database.healthDao().watch(petId).map { HealthState(petId, it, ready = true) }
             .catch { error ->

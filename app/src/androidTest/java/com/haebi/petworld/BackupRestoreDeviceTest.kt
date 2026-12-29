@@ -1,5 +1,6 @@
 package com.haebi.petworld
 
+import com.haebi.petworld.data.corrections
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.room.Room
@@ -189,6 +190,11 @@ class BackupRestoreDeviceTest {
                 health.save(HealthChange(skipped))
                 val duplicate = doseRow(plan, slots[4], "실시", slots[4], "보호자", "")
                 assertTrue(runCatching { health.save(HealthChange(duplicate)) }.isFailure)
+                assertTrue(runCatching { health.save(HealthChange(duplicate, skipped)) }.isFailure)
+                health.save(HealthChange(duplicate, skipped, correctionReason = "담당자 확인"))
+                val corrected = requireNotNull(database.healthDao().find(skipped.id))
+                assertTrue(runCatching { health.save(HealthChange(duplicate, skipped, correctionReason = "재입력")) }.isFailure)
+                health.save(HealthChange(skipped, corrected, correctionReason = "원본 대조"))
                 val entries = database.healthDao().listAll()
                 val alarms = database.routineDao().routines()
                 val events = database.routineDao().occurrences()
@@ -211,6 +217,8 @@ class BackupRestoreDeviceTest {
                 assertEquals(alarms.map { it.copy(confirmed = false) }.toSet(), database.routineDao().routines().toSet())
                 assertEquals(events.toSet(), database.routineDao().occurrences().toSet())
                 val restored = database.healthDao().forPet(a.id)
+                assertEquals(listOf("담당자 확인", "원본 대조"),
+                    restored.single { it.id == skipped.id }.corrections().map { it.reason })
                 val restoredPlan = restored.single { it.id == plan.id }
                 val linkedVisit = restored.single { it.id == restoredPlan.prescription().visitId }
                 assertEquals(listOf(symptom.id), linkedVisit.visit().links)

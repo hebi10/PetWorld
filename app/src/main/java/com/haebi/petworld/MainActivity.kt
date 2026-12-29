@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
                                 themeMode = themeMode,
                                 petState = state,
                                 observeHealth = viewModel::observeHealth,
+                                healthCounts = viewModel.healthCounts,
                                 saveHealth = viewModel::saveHealth,
                                 routines = viewModel.routineState.collectAsStateWithLifecycle().value,
                                 recent = viewModel.recent.collectAsStateWithLifecycle().value,

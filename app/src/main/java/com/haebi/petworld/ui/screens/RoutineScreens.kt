@@ -1,5 +1,7 @@
 package com.haebi.petworld.ui.screens
 
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Intent
@@ -54,6 +56,67 @@ internal fun repeatLabel(mask: Int) = when (mask) {
 internal fun RoutineState.selectedSuggestions(pet: PetProfile, keys: List<String>): List<Suggestion>? {
     if (keys.isEmpty()) return emptyList()
     return suggestions(pet).filter { it.key in keys }.takeIf { it.size == keys.size }
+}
+
+@Composable
+internal fun ReminderReview(
+    pets: List<PetProfile>, state: RoutineState, today: LocalDate,
+    change: ChangeRoutine, retry: () -> Unit, close: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val allowed = reminderAllowed()
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<RoutineEntity?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val request = rememberReminderPermission { granted ->
+        val row = pending
+        if (row != null && granted && CareReminders.allowed(context)) {
+            scope.launch {
+                val result = change(RoutineChange.Reconfirm(row))
+                if (result.isFailure) error = "일정이 바뀌었어요. 다시 확인해 주세요."
+                pending = null
+            }
+        } else {
+            error = "기기 알림을 허용한 뒤 다시 선택해 주세요."
+            pending = null
+        }
+    }
+    val candidates = remember(pets, state, today) {
+        pets.flatMap { pet ->
+            schedulesFor(pet, state.rows).filter { row ->
+                row.notify && !row.confirmed && !row.paused &&
+                    (row.weekdays != 0 || row.startDate >= today.toString()) &&
+                    (row.source?.takeIf { it.startsWith("health@") }?.substringAfter('@') ?: "9999-12-31") >= today.toString()
+            }.sortedWith(compareBy({ it.startDate }, { it.time })).map { pet.identity(pets) to it }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = close, title = { Text("알림 다시 설정") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                item {
+                    Text("이 기기에서 선택한 알림만 켜져요. 보관한 프로필은 보관 해제 후 확인해 주세요.")
+                    ReminderStatus(!allowed)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+                when {
+                    state.failed -> item { PetSecondaryButton("일정 다시 불러오기", retry) }
+                    !state.ready -> item { LinearProgressIndicator() }
+                    candidates.isEmpty() -> item { Text("다시 설정할 알림이 없어요.") }
+                    else -> items(candidates, key = { it.second.id }) { (name, row) ->
+                        Text(name + if (row.isHealthAlarm()) " · 건강수첩" else " · 돌봄")
+                        Text("${row.title} · ${row.startDate} · ${row.time}")
+                        PetSecondaryButton("이 알림 켜기", {
+                            error = null
+                            pending = row
+                            request()
+                        }, Modifier.fillMaxWidth(), pending == null)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("닫기") } },
+    )
 }
 
 @Composable

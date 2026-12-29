@@ -6,7 +6,9 @@ import com.haebi.petworld.data.room.*
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.withLock
 
-internal data class HealthReminderState(val enabled: Boolean = false, val time: String? = null)
+internal data class HealthReminderState(
+    val enabled: Boolean = false, val time: String? = null, val needsConsent: Boolean = false,
+)
 
 internal data class RoutineState(
     val rows: List<RoutineEntity> = emptyList(),
@@ -18,7 +20,8 @@ internal data class RoutineState(
     fun healthReminder(matches: (RoutineEntity) -> Boolean): HealthReminderState? {
         if (!ready || failed) return null
         val active = rows.filter { !it.paused && matches(it) }
-        return HealthReminderState(active.any { it.notify && it.confirmed }, active.firstOrNull()?.time)
+        return HealthReminderState(active.any { it.notify && it.confirmed }, active.firstOrNull()?.time,
+            active.any { it.notify && !it.confirmed })
     }
 
     fun suggestions(pet: PetProfile) = suggestionsFor(pet,
@@ -28,6 +31,7 @@ internal data class RoutineState(
 
 internal sealed interface RoutineChange {
     data class Save(val rows: List<RoutineEntity>) : RoutineChange
+    data class Reconfirm(val row: RoutineEntity) : RoutineChange
     data class Mark(val event: OccurrenceEntity) : RoutineChange
     data class Hide(val petId: String, val source: String?) : RoutineChange
 }
@@ -45,6 +49,18 @@ internal class RoutineRepository(private val db: PetWorldDatabase) {
         db.withTransaction {
             when (change) {
                 is RoutineChange.Save -> save(change.rows)
+                is RoutineChange.Reconfirm -> {
+                    val row = change.row
+                    val pet = active(row.petId)
+                    val current = dao.routines()
+                    require(row in current && row.notify && !row.confirmed && !row.paused)
+                    require(row in schedulesFor(pet, current))
+                    if (row.isHealthAlarm()) {
+                        val entry = requireNotNull(db.healthDao().forPet(pet.id).find { row.id.startsWith(it.alarmPrefix()) })
+                        require(row.copy(confirmed = true) in healthSchedules(entry, true))
+                    }
+                    dao.putRoutine(row.copy(confirmed = true))
+                }
                 is RoutineChange.Hide -> {
                     active(change.petId)
                     if (change.source == null) dao.reveal(change.petId)

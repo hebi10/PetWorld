@@ -238,6 +238,7 @@ internal fun HealthDialog(
     content: @Composable () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    KeepCareInputVisible(true)
     val close by rememberUpdatedState(onDismiss)
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -292,7 +293,10 @@ internal fun HealthDialog(
 internal fun healthReminderLabel(reminder: HealthReminderState?, failed: Boolean): String = when {
     reminder == null && failed -> "알림 상태를 불러오지 못했어요."
     reminder == null -> "알림 상태 확인 중"
-    reminder.enabled && reminderAllowed() -> "알림 켜짐"
+    reminder.enabled && !reminderAllowed() -> "기기에서 알림 차단"
+    reminder.needsConsent && reminder.enabled -> "일부 알림 재확인 필요"
+    reminder.needsConsent -> "알림 재확인 필요"
+    reminder.enabled -> "알림 켜짐"
     else -> "알림 꺼짐"
 }
 

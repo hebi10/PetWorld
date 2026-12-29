@@ -148,6 +148,7 @@ private fun GrowthEditor(
     var error by remember { mutableStateOf<String?>(null) }
     var picker by rememberSaveable { mutableStateOf<String?>(null) }
 
+    KeepCareInputVisible(true)
     AlertDialog(
         onDismissRequest = { if (!saving) dismiss() },
         title = { Text("${pet.name}의 성장 정보") },
