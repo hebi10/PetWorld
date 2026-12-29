@@ -1,5 +1,7 @@
 package com.haebi.petworld.ui.screens
 
+import androidx.compose.material3.LinearProgressIndicator
+import com.haebi.petworld.data.RoutineState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -70,6 +72,9 @@ internal fun healthAppointments(upcoming: List<CareDue>, petId: String, today: L
 @Composable
 internal fun PetHealthScreen(
     upcoming: List<CareDue>,
+    routines: RoutineState,
+    retryRoutines: () -> Unit,
+    today: LocalDate,
     onVisit: () -> Unit,
     onEdit: (RoutineEntity) -> Unit,
     petName: String,
@@ -86,7 +91,15 @@ internal fun PetHealthScreen(
         modifier = Modifier.semantics { heading() },
         style = MaterialTheme.typography.headlineLarge,
     )
-    AppointmentPanel(healthAppointments(upcoming, petId, LocalDate.now()), onVisit, onEdit)
+    Text("다가오는 일정", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    when {
+        routines.failed -> PetSurfaceCard(Modifier.fillMaxWidth()) {
+            Text("병원 일정을 불러오지 못했어요.", style = MaterialTheme.typography.bodyMedium)
+            PetSecondaryButton("일정 다시 불러오기", retryRoutines)
+        }
+        !routines.ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        else -> AppointmentPanel(healthAppointments(upcoming, petId, today), onVisit, onEdit)
+    }
     HealthWeightSummary(summary, onAddWeight)
     PetAdoptionChecklistCard(
         petId = petId,
@@ -117,7 +130,6 @@ private fun AppointmentPanel(
     onEdit: (RoutineEntity) -> Unit,
 ) {
     val allowed = reminderAllowed()
-    Text("다가오는 일정", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     PetSurfaceCard(Modifier.fillMaxWidth()) {
         if (appointments.isEmpty()) {
             Column(

@@ -1,5 +1,9 @@
 package com.haebi.petworld.ui.screens
 
+import com.haebi.petworld.data.AdoptionChecklist
+import com.haebi.petworld.data.room.RoutineEntity
+import java.time.LocalDate
+import org.junit.Assert.assertFalse
 import com.haebi.petworld.data.PetProfile
 import com.haebi.petworld.data.PetSpecies
 import com.haebi.petworld.data.RoutineState
@@ -30,6 +34,23 @@ class PetRegistrationFlowTest {
         assertNotNull(profileSpeciesError(PetSpecies.OTHER, "  ", custom = true))
         assertNull(profileSpeciesError(PetSpecies.OTHER, "  ", custom = false))
         assertNull(profileSpeciesError(PetSpecies.OTHER, "  소라게  ", custom = true))
+    }
+
+    @Test fun firstCareActionUsesTheSchedulesVisibleToTheSelectedPets() {
+        val date = LocalDate.of(2026, 12, 22)
+        val oldVaccine = RoutineEntity(
+            "vaccine:rabbit", rabbit.id, "예방접종", date.toString(), "09:00",
+            paused = true, source = "vaccine",
+        )
+        val other = rabbit.copy(id = "another")
+        val plan = RoutineEntity("walk", other.id, "산책", date.toString(), "11:00")
+        val pets = listOf(rabbit, other)
+        val rows = listOf(oldVaccine, plan)
+        assertFalse(hasCareSchedules(pets, rabbit.id, rows))
+        assertTrue(hasCareSchedules(pets, other.id, rows))
+        assertTrue(hasCareSchedules(pets, null, rows))
+        val scheduled = rabbit.copy(adoptionChecklist = AdoptionChecklist(nextVaccinationDate = date))
+        assertTrue(hasCareSchedules(listOf(scheduled), rabbit.id, emptyList()))
     }
 
     @Test fun proposalsDoNotSelectOrSaveThemselves() {

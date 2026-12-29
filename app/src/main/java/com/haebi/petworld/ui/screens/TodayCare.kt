@@ -46,6 +46,13 @@ internal fun CareDue.localTime(): LocalDateTime =
 private val shortTime = DateTimeFormatter.ofPattern("HH:mm")
 private val datedTime = DateTimeFormatter.ofPattern("M월 d일 HH:mm")
 
+// Match the manager: vaccination dates live on the profile, including after a date is cleared.
+internal fun hasCareSchedules(
+    profiles: List<PetProfile>, selectedId: String?, rows: List<RoutineEntity>,
+): Boolean = profiles.any { pet ->
+    (selectedId == null || pet.id == selectedId) && schedulesFor(pet, rows).isNotEmpty()
+}
+
 @Composable
 internal fun TodayCare(
     profiles: List<PetProfile>, selectedId: String?, state: RoutineState, allDue: List<CareDue>, today: LocalDate,
@@ -81,7 +88,7 @@ internal fun TodayCare(
             state.failed -> PetSecondaryButton("일정 다시 불러오기", onRetry)
             !state.ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
             scheduled.isEmpty() -> {
-                val hasPlan = state.rows.any { it.petId in ids }
+                val hasPlan = hasCareSchedules(profiles, selectedId, state.rows)
                 val finished = done.isNotEmpty()
                 val first = !finished && next == null && !hasPlan
                 val largeText = LocalDensity.current.fontScale >= 1.3f

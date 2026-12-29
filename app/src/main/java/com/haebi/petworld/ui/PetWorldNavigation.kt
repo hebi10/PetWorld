@@ -748,6 +748,9 @@ internal fun PetWorldApp(
                             PrimaryTab.RECORDS -> Unit
                             PrimaryTab.HEALTH -> PetHealthScreen(
                                 upcoming = due,
+                                routines = routines,
+                                retryRoutines = retryRoutines,
+                                today = today,
                                 onVisit = { openSchedule(RoutinePage.VISIT, current.id) },
                                 onEdit = { openSchedule(RoutinePage.EDIT, it.petId, it.id) },
                                 petName = current.name,
@@ -804,8 +807,10 @@ internal fun PetWorldApp(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
                 ) {
+                    val target = if (petState.activeProfiles.count { it.name == current.name } > 1)
+                        current.identity(petState.activeProfiles) else current.name
                     Text(
-                        "${current.name}의 기록 추가",
+                        "${target}의 기록 추가",
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge,
                     )
