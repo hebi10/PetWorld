@@ -4,6 +4,7 @@ import com.haebi.petworld.data.CareDue
 import com.haebi.petworld.data.PetProfile
 import com.haebi.petworld.data.room.OccurrenceEntity
 import com.haebi.petworld.data.room.RoutineEntity
+import com.haebi.petworld.data.hasDatesBeyondWindow
 import com.haebi.petworld.data.upcomingCare
 import java.security.MessageDigest
 import java.time.Instant
@@ -63,7 +64,7 @@ internal fun reminderPlan(
     val covered = future.filter { it.occurrence?.snoozeUntil == null }.mapTo(hashSetOf()) { it.routine.id }
     val exhausted = routines.any { item ->
         item.weekdays != 0 && item.notify && item.confirmed && !item.paused && item.id !in covered &&
-            pets.any { it.id == item.petId && !it.isArchived }
+            item.hasDatesBeyondWindow(now, zone) && pets.any { it.id == item.petId && !it.isArchived }
     }
     val refreshAt = if (exhausted) time + 6 * DAY else null
     val next = listOfNotNull(waiting.minOfOrNull { it.dueAt }, refreshAt).minOrNull()
