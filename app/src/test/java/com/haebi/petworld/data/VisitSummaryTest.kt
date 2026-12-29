@@ -79,6 +79,32 @@ class VisitSummaryTest {
         assertTrue(visitSummary(pet, emptyList(), future, withoutUpcoming, created).sources.isEmpty())
     }
 
+    @Test fun coverUsesOnlyChosenSourcesAndKeepsOldReactionsOptIn() {
+        val allergy = Visit("", "이전", "보호자 확인", "", "제외할 처방", "경과 관찰", "", "10:00",
+            emptyList(), emptyList(), "알레르기").row("a", "오래된 알레르기", "2025-01-01")
+        val other = allergy.copy(id = "other", petId = "b", title = "다른 아이")
+        val rx = Prescription("원문", date.toString(), listOf("09:00", "22:00"), "가족", "")
+            .row("a", "현재 처방", date.toString())
+        val entries = listOf(allergy, other, rx)
+        val plain = visitSummary(pet, emptyList(), entries, scope, created)
+        assertFalse(plain.printable.joinToString().contains("오래된 알레르기"))
+        val picked = scope.copy(purpose = "기록 상담", important = setOf(allergy.id))
+        val result = visitSummary(pet, emptyList(), entries, picked, created)
+        val front = result.printable.takeWhile { it != DETAIL_HEADING }.joinToString()
+        assertTrue(front.contains("기록 상담") && front.contains("오래된 알레르기"))
+        assertTrue(front.contains("현재 처방") && front.contains("미확인 1회"))
+        assertFalse(front.contains("가족"))
+        assertEquals(1, result.sources.count { it.id == allergy.id })
+        assertEquals(1, result.printable.count { it == DETAIL_HEADING })
+        assertTrue(runCatching { visitSummary(pet, emptyList(), entries,
+            picked.copy(important = setOf(other.id)), created) }.isFailure)
+        val limited = visitSummary(pet, emptyList(), entries, picked.copy(parts = setOf(ReportPart.CLINIC)), created)
+        assertFalse(limited.printable.joinToString().contains("제외할 처방"))
+        assertFalse(limited.printable.joinToString().contains("현재 처방"))
+        assertTrue(runCatching { visitSummary(pet, emptyList(), entries,
+            picked.copy(parts = setOf(ReportPart.WEIGHT)), created) }.isFailure)
+    }
+
     @Test fun periodInProgressHasPreviousPrescriptionButNotOtherSectionsOrFutureDoses() {
         val rx = Prescription("병원 지시 메모", "2026-02-05", listOf("07:00", "20:00"), "보호자", "")
             .row("a", "약 A", "2026-01-01")

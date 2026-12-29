@@ -128,6 +128,21 @@ internal fun doseRow(
 
 internal data class DoseState(val slot: String, val state: String, val record: Dose?)
 
+internal data class DoseProgress(
+    val done: Int, val skipped: Int, val missing: Int, val planned: Int,
+    val lastUnconfirmed: String?, val next: String?,
+) {
+    val total get() = done + skipped + missing + planned
+}
+
+internal fun doseProgress(history: List<DoseState>): DoseProgress {
+    val counts = history.groupingBy { it.state }.eachCount()
+    return DoseProgress(
+        counts["실시"] ?: 0, counts["건너뜀"] ?: 0, counts["미확인"] ?: 0, counts["예정"] ?: 0,
+        history.lastOrNull { it.state == "미확인" }?.slot, history.firstOrNull { it.state == "예정" }?.slot,
+    ).also { check(it.total == history.size) }
+}
+
 internal fun doseHistory(plan: HealthEntryEntity, entries: List<HealthEntryEntity>, now: LocalDateTime): List<DoseState> {
     val registry = entries.filter { it.petId == plan.petId && it.kind == DOSE }.associateBy { it.id }
     val cutoff = now.truncatedTo(ChronoUnit.MINUTES).toString()

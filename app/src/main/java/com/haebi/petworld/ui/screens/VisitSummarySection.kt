@@ -32,11 +32,18 @@ internal fun VisitSummarySection(
     var days by rememberSaveable { mutableIntStateOf(30) }
     var from by rememberSaveable { mutableStateOf(today.minusDays(29).toString()) }
     var to by rememberSaveable { mutableStateOf(today.toString()) }
-    var selected by rememberSaveable { mutableStateOf(ReportPart.entries.filter { it != ReportPart.UPCOMING && it != ReportPart.BOOKINGS }.map { it.name }) }
+    val clinicPreset = remember { ReportPart.entries.filterNot { it == ReportPart.BOOKINGS }.map { it.name } }
+    var selected by rememberSaveable { mutableStateOf(clinicPreset) }
+    var purpose by remember(pet.id) { mutableStateOf("") }
+    val includeClinic = ReportPart.CLINIC.name in selected
+    val older = remember(pet.id, from, entries) { importantVisits(pet.id, entries, from) }
+    var chosen by remember(from, to, older, includeClinic) { mutableStateOf(emptySet<String>()) }
+    var showOlder by rememberSaveable(from, to) { mutableStateOf(false) }
     var preview by remember(pet, entries, records, bookings) { mutableStateOf<VisitSummary?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    KeepCareInputVisible(busy || preview != null || (includeClinic && (purpose.isNotBlank() || chosen.isNotEmpty())))
     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
         Text("진료 전 확인", style = MaterialTheme.typography.titleLarge)
         Text("${pet.name}의 기록만 포함해요. 미리보기에서 내용을 확인한 뒤 PDF로 저장할 수 있어요.")
@@ -51,6 +58,12 @@ internal fun VisitSummarySection(
             HealthDate("시작일", from, { from = it })
             HealthDate("종료일", to, { to = it })
         } else Text("$from ~ $to")
+        TextButton(enabled = !busy, onClick = {
+            selected = clinicPreset
+            chosen = emptySet()
+        }) {
+            Text(if (selected == clinicPreset && chosen.isEmpty()) "✓ 진료실에서 보여 주기" else "진료실 기본 항목 선택")
+        }
         Text("포함할 기록", style = MaterialTheme.typography.titleMedium)
         ReportPart.entries.chunked(2).forEach { parts ->
             Row(horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
@@ -65,6 +78,24 @@ internal fun VisitSummarySection(
         if (ReportPart.UPCOMING.name in selected || ReportPart.BOOKINGS.name in selected) {
             Text("다음 일정에는 선택한 예방·진료의 예정일이 들어가요. 병원 예약은 별도 선택하며 오늘부터 날짜순으로 최대 10건을 보여 줘요.")
         }
+        if (includeClinic) {
+            HealthText("이번 방문 이유 (선택)", purpose, { if (!busy) purpose = it }, 120)
+            if (older.isNotEmpty()) {
+                TextButton(onClick = { showOlder = !showOlder }, enabled = !busy) {
+                    Text("기간 전 알레르기·약물 반응 · ${chosen.size}건 선택 " + if (showOlder) "접기" else "펼치기")
+                }
+                if (showOlder) {
+                    Text("선택한 기록만 요약에 포함해요. 기간을 바꾸면 다시 선택해 주세요.")
+                    LazyColumn(Modifier.heightIn(max = 200.dp)) {
+                        items(older, key = { it.id }) { row ->
+                            FilterChip(selected = row.id in chosen, enabled = !busy,
+                                onClick = { chosen = if (row.id in chosen) chosen - row.id else chosen + row.id },
+                                label = { Text("${row.date} · ${row.visit().category} · ${row.title}") })
+                        }
+                    }
+                }
+            }
+        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         PetPrimaryButton(if (busy) "준비 중" else "요약 만들기", {
             error = null
@@ -74,7 +105,10 @@ internal fun VisitSummarySection(
                 selected.none { it != ReportPart.UPCOMING.name } -> error = "포함할 기록을 하나 이상 선택해 주세요."
                 else -> {
                     busy = true
-                    val options = ReportScope(LocalDate.parse(from), LocalDate.parse(to), selected.map { ReportPart.valueOf(it) }.toSet())
+                    val options = ReportScope(
+                        LocalDate.parse(from), LocalDate.parse(to), selected.map { ReportPart.valueOf(it) }.toSet(),
+                        if (includeClinic) purpose.trim() else "", if (includeClinic) chosen else emptySet(),
+                    )
                     scope.launch {
                         try {
                             preview = withContext(Dispatchers.Default) {
@@ -116,12 +150,12 @@ internal fun VisitSummarySection(
                                     Text("${row.displayDateTime()} · ${row.displayValue()}")
                                 }
                             }
-                        } else items(report.lines) { value ->
-                            Text(value.removePrefix("■ "), style = if (value.startsWith("■ "))
+                        } else items(report.printable) { value ->
+                            Text(value.removePrefix("■ ").replace(Regex("([0-9])([일회건])"), "$1\u2060$2"), style = if (value.startsWith("■ "))
                                 MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    if (!originals) HealthPdfExport(report.lines, true) { writing = it }
+                    if (!originals) HealthPdfExport(report.printable, true) { writing = it }
                 }
             },
             confirmButton = { TextButton(onClick = { preview = null }, enabled = !writing) { Text("닫기") } },

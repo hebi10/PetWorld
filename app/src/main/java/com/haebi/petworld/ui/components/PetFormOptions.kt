@@ -77,7 +77,7 @@ internal fun <T> PetFormOptions(
     onSelect: (T) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
-        Text(title, style = MaterialTheme.typography.labelLarge)
+        if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.labelLarge)
         if (options.isNotEmpty()) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val columns = if (maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.3f) {

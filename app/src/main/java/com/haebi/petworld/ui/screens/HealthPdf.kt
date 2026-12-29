@@ -1,5 +1,6 @@
 package com.haebi.petworld.ui.screens
 
+import com.haebi.petworld.data.DETAIL_HEADING
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -164,6 +165,7 @@ private class HealthPdfPages(private val pdf: PdfDocument) {
     }
 
     fun paragraph(index: Int, source: String) {
+        if (source == DETAIL_HEADING && page != null) finish()
         val heading = source.startsWith("■ ")
         val paint = when {
             index == 0 -> title
