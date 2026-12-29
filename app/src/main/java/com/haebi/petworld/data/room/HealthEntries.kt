@@ -24,6 +24,8 @@ data class HealthEntryEntity(
 
 @Dao
 interface HealthDao {
+    @Query("SELECT petId AS pet_id, COUNT(*) AS record_count FROM health_entries GROUP BY petId")
+    fun watchCounts(): Flow<List<CarePetCount>>
     @Query("SELECT * FROM health_entries WHERE petId = :petId ORDER BY date DESC, id")
     fun watch(petId: String): Flow<List<HealthEntryEntity>>
     @Query("SELECT * FROM health_entries WHERE id = :id")

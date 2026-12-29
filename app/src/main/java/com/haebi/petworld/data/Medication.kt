@@ -64,12 +64,52 @@ internal data class Dose(
     }
 }
 
-internal fun HealthEntryEntity.dose() = JSONObject(detail).run {
+internal fun HealthEntryEntity.dose() = JSONObject(detail).asDose()
+
+private fun JSONObject.asDose() = run {
     Dose(getString("plan"), getString("slot"), getString("status"), getString("actual"),
         getString("owner"), getString("note"))
 }
 
-private fun doseKey(id: String, slot: String) = "dose:$id:$slot"
+internal data class DoseCorrection(val before: Dose, val reason: String, val changedAt: String)
+
+internal fun HealthEntryEntity.corrections(): List<DoseCorrection> {
+    val value = JSONObject(detail)
+    if (!value.has("corrections")) return emptyList()
+    val log = value.getJSONArray("corrections")
+    val current = value.asDose()
+    return List(log.length()) { index ->
+        val item = log.getJSONObject(index)
+        val previous = item.getJSONObject("before").asDose()
+        val reason = item.getString("reason")
+        val changedAt = item.getString("changedAt")
+        require(previous.planId == current.planId && previous.slot == current.slot)
+        require(reason.isNotBlank() && reason.length <= 200)
+        LocalDateTime.parse(changedAt)
+        DoseCorrection(previous, reason, changedAt)
+    }
+}
+
+// Preserve the stable occurrence ID. History is produced here from the persisted snapshot only.
+internal fun HealthEntryEntity.correcting(original: HealthEntryEntity, reason: String): HealthEntryEntity {
+    require(kind == DOSE && original.kind == DOSE && id == original.id && petId == original.petId)
+    require(reason.isNotBlank() && reason.length <= 200 && !JSONObject(detail).has("corrections"))
+    val old = original.dose()
+    val current = dose()
+    require(old.planId == current.planId && old.slot == current.slot && old != current)
+    val previous = JSONObject(original.detail)
+    original.corrections()
+    val log = if (previous.has("corrections")) previous.getJSONArray("corrections") else JSONArray()
+    previous.remove("corrections")
+    log.put(JSONObject().apply {
+        put("before", previous)
+        put("reason", reason.trim())
+        put("changedAt", LocalDateTime.now().toString())
+    })
+    return copy(detail = JSONObject(detail).put("corrections", log).toString())
+}
+
+internal fun doseKey(id: String, slot: String) = "dose:$id:$slot"
 
 internal fun doseRow(
     plan: HealthEntryEntity, slot: String, status: String, actual: String, owner: String, note: String,
@@ -109,6 +149,7 @@ internal fun validateDoses(rows: List<HealthEntryEntity>) {
     }
     rows.filter { it.kind == DOSE }.forEach { row ->
         val dose = row.dose()
+        row.corrections()
         val plan = requireNotNull(byId[dose.planId])
         require(row.petId == plan.petId && row.id == doseKey(plan.id, dose.slot))
         require(row.date == dose.slot.take(10) && dose.slot in plans.getValue(plan.id))

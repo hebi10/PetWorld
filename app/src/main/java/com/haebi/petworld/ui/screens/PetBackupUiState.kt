@@ -31,7 +31,7 @@ internal sealed interface BackupStage {
     data object CheckingBackup : BackupStage
     data class PendingConfirmation(val source: Uri, val fileName: String, val preview: BackupPreview) : BackupStage
     data object Restoring : BackupStage
-    data class Restored(val summary: String) : BackupStage
+    data class Restored(val summary: String, val hasSchedules: Boolean = false) : BackupStage
 }
 
 internal const val MIN_EXPORT_PASSWORD_LENGTH = 8
@@ -66,6 +66,7 @@ class PetBackupUiState(
     internal var passwordInput by mutableStateOf("")
     internal var confirmationInput by mutableStateOf("")
 
+    internal var reviewReminders by mutableStateOf(false)
     internal var stage: BackupStage by mutableStateOf(BackupStage.Idle)
         private set
     internal var feedback: BackupFeedback? by mutableStateOf(null)
@@ -181,10 +182,11 @@ class PetBackupUiState(
                 restore(confirmation.source, password, confirmation.preview).getOrThrow()
                 val data = confirmation.preview
                 val summary = "반려동물 ${data.petNames.size}마리, 생활 기록 ${data.recordCount}건, " +
-                    "돌봄 일정 ${data.routineCount}건을 복원했습니다."
+                    "건강수첩 ${data.healthCount}건, 돌봄 일정 ${data.routineCount}건을 복원했습니다."
                 stage = BackupStage.Restored(
                     if (data.routineCount == 0) summary
-                    else "$summary\n\n더보기에서 일정을 검토해 주세요. 기기 알림은 직접 다시 켤 때까지 울리지 않습니다.",
+                    else "$summary\n\n기존 알림은 꺼져 있어요. 지금 또는 더보기에서 받을 알림을 다시 선택해 주세요.",
+                    hasSchedules = data.routineCount > 0,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled

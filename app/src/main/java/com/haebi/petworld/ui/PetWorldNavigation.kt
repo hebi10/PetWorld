@@ -1,5 +1,6 @@
 package com.haebi.petworld.ui
 
+import com.haebi.petworld.ui.screens.ReminderReview
 import androidx.compose.ui.semantics.heading
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.haebi.petworld.ui.screens.withRecentFood
@@ -166,6 +167,7 @@ private enum class PrimaryTab(
 @Composable
 internal fun PetWorldApp(
     observeHealth: (String) -> Flow<HealthState>,
+    healthCounts: Flow<Map<String, Int>?>,
     saveHealth: suspend (HealthChange) -> Result<Unit>,
     routines: RoutineState,
     recent: List<CareEntity>,
@@ -297,7 +299,7 @@ internal fun PetWorldApp(
         }
     }
     val careInputs = remember { mutableStateMapOf<Any, Boolean>() }
-    val freeToNavigate = ready && careInputs.isEmpty() && !restoring && backupUi.stage == BackupStage.Idle &&
+    val freeToNavigate = ready && careInputs.isEmpty() && !backupUi.reviewReminders && !restoring && backupUi.stage == BackupStage.Idle &&
         !showEditor && !showManager && !showSwitcher && routinePage == null &&
         !choosingCareType && careEditorType == null && careDetailId == null && targetPet == null
     LaunchedEffect(reminder, freeToNavigate, routines, allDue) {
@@ -374,6 +376,7 @@ internal fun PetWorldApp(
         }
     } else null
     val recordCounts = petFeed?.recordCounts.orEmpty()
+    val bookCounts = if (showManager) healthCounts.collectAsStateWithLifecycle(null).value else null
     val timelineVisible = tab == PrimaryTab.RECORDS && careEditorType == null &&
         (careDetailId == null || expandedUi)
     val needsCareFeed = !timelineVisible && when {
@@ -584,8 +587,9 @@ internal fun PetWorldApp(
                         onArchivedChange = onArchivedChange,
                         onDelete = onDeletePet,
                         recordCounts = recordCounts,
+                        healthCounts = bookCounts.orEmpty(),
                         scheduleCounts = petState.profiles.associate { it.id to schedulesFor(it, routines.rows).size },
-                        recordsLoaded = petFeed != null && routines.ready,
+                        recordsLoaded = petFeed != null && bookCounts != null && routines.ready && !routines.failed && !restoring,
                         onBack = { showManager = false },
                     )
                     emptyHome -> Column(
@@ -818,7 +822,8 @@ internal fun PetWorldApp(
                                 )
                             }
                             PrimaryTab.RECORDS -> Unit
-                            PrimaryTab.HEALTH -> PetHealthScreen(
+                            PrimaryTab.HEALTH -> CompositionLocalProvider(LocalCareInputs provides careInputs) {
+                            PetHealthScreen(
                                 upcoming = due,
                                 routines = routines,
                                 retryRoutines = retryRoutines,
@@ -867,6 +872,7 @@ internal fun PetWorldApp(
                                 },
                                 onViewRecord = { careDetailId = it },
                             )
+                            }
                             PrimaryTab.INSIGHTS -> CareStatisticsScreen(
                                 petName = current.name,
                                 records = records,
@@ -980,6 +986,11 @@ internal fun PetWorldApp(
         }
     }
 
+    if (backupUi.reviewReminders && ready && !restoring) {
+        ReminderReview(petState.activeProfiles, routines, today, onChange, retryRoutines) {
+            backupUi.reviewReminders = false
+        }
+    }
     PlayUpdateDialog {
         freeToNavigate && tab == PrimaryTab.HOME && reminder == null
     }
@@ -1054,6 +1065,8 @@ private fun SettingsContent(
             PetSettingsAction("프로필 관리", onManage, value = "등록 ${profileCount}개", icon = PetIcons.Profile)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             PetSettingsAction("일정과 알림", onSchedules, icon = PetIcons.Calendar)
+            PetSettingsAction("복원한 알림 다시 설정", { backupUi.reviewReminders = true },
+                icon = PetIcons.Notifications)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {

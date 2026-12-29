@@ -15,6 +15,7 @@ internal data class HealthChange(
     val notify: Boolean = false,
     val next: HealthEntryEntity? = null,
     val legacyDate: String? = null,
+    val correctionReason: String? = null,
 )
 
 internal data class HealthState(
@@ -80,7 +81,14 @@ internal class HealthRepository(
             (original == null || row.petId == original.petId && row.kind == original.kind)) {
             "이미 변경된 기록입니다. 다시 열어 주세요."
         }
-        val value = row.copy(photoFile = fresh ?: row.photoFile)
+        val value = if (row.kind == DOSE && original != null) {
+            require(fresh == null)
+            row.correcting(original, requireNotNull(change.correctionReason))
+        } else {
+            require(change.correctionReason == null)
+            if (row.kind == DOSE) require(row.corrections().isEmpty())
+            row.copy(photoFile = fresh ?: row.photoFile)
+        }
         val writes = listOfNotNull(value, change.next)
         change.next?.let {
             require(it.kind == PREVENTION && it.prevention().status == "예정" &&
@@ -111,8 +119,7 @@ internal class HealthRepository(
                 require(before.copy(stopped = after.stopped) == after && before.stopped.isEmpty())
             }
             if (row.kind == DOSE) {
-                require(original == null)
-                val dose = row.dose()
+                val dose = value.dose()
                 val plan = requireNotNull(dao.find(dose.planId))
                 val now = java.time.LocalDateTime.now()
                 require(java.time.LocalDateTime.parse(dose.slot) <= now)

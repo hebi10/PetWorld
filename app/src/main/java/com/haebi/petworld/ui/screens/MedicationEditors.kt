@@ -1,5 +1,7 @@
 package com.haebi.petworld.ui.screens
 
+import com.haebi.petworld.data.dose
+import com.haebi.petworld.data.corrections
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -155,6 +157,7 @@ internal fun DoseEditor(
     pet: PetProfile,
     plan: HealthEntryEntity,
     slot: String,
+    original: HealthEntryEntity?,
     save: suspend (HealthChange) -> Result<Unit>,
     close: () -> Unit,
 ) {
@@ -164,20 +167,31 @@ internal fun DoseEditor(
     }
     key(pet.id, plan.id, slot) {
         val prescription = remember(plan) { plan.prescription() }
-        var status by rememberSaveable { mutableStateOf<String?>(null) }
-        var day by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
-        var time by rememberSaveable { mutableStateOf("") }
-        var owner by rememberSaveable { mutableStateOf(prescription.owner) }
-        var note by rememberSaveable { mutableStateOf("") }
-        HealthDialog("${pet.name}의 투약 확인", close, onSave = {
+        val old = original?.dose()
+        val previousTime = old?.actual?.takeIf { it.isNotBlank() }
+        var status by rememberSaveable { mutableStateOf(old?.status) }
+        var day by rememberSaveable { mutableStateOf(previousTime?.take(10) ?: slot.take(10)) }
+        var time by rememberSaveable { mutableStateOf(previousTime?.takeLast(5).orEmpty()) }
+        var owner by rememberSaveable { mutableStateOf(old?.owner ?: prescription.owner) }
+        var note by rememberSaveable { mutableStateOf(old?.note.orEmpty()) }
+        var reason by rememberSaveable { mutableStateOf("") }
+        var checkedDay by rememberSaveable(day, status) { mutableStateOf(false) }
+        val heading = if (old == null) "투약 확인" else "투약 기록 정정"
+        HealthDialog("${pet.name}의 $heading", close, onSave = {
             val result = status ?: throw HealthInputError("실시 여부를 직접 선택해 주세요.")
             val actual = if (result == "실시") {
                 if (time.isBlank()) throw HealthInputError("실제 투약한 시각을 선택해 주세요.")
+                if (day != slot.take(10) && !checkedDay) throw HealthInputError("실제 투약일이 다른지 확인해 주세요.")
                 val at = LocalDateTime.parse("${day}T$time")
                 if (at > LocalDateTime.now()) throw HealthInputError("실제 투약 시각은 현재까지 선택할 수 있어요.")
                 at.toString()
             } else ""
-            save(HealthChange(doseRow(plan, slot, result, actual, owner.trim(), note.trim())))
+            val row = doseRow(plan, slot, result, actual, owner.trim(), note.trim())
+            if (original != null) {
+                if (reason.isBlank()) throw HealthInputError("정정 사유를 입력해 주세요.")
+                if (row.dose() == old) throw HealthInputError("바꿀 내용을 입력해 주세요.")
+            }
+            save(HealthChange(row, original, correctionReason = reason.trim().takeIf { original != null }))
         }) {
             Text(plan.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             Text("예정 일시 · ${slot.replace('T', ' ')}", style = MaterialTheme.typography.titleMedium)
@@ -192,12 +206,26 @@ internal fun DoseEditor(
                         day = now.toLocalDate().toString()
                         time = now.toLocalTime().toString()
                     }) { Text("지금 날짜와 시각 입력") }
+                    if (day != slot.take(10)) {
+                        PetSecondaryButton(if (checkedDay) "실제 날짜 확인함 · $day" else "예정일과 다른 $day 확인하기",
+                            { checkedDay = !checkedDay }, Modifier.fillMaxWidth())
+                    }
                 }
                 "건너뜀" -> Text("이번 회차만 건너뜀으로 기록해요.")
                 else -> Text("투약 여부가 확실하지 않으면 취소해 미확인으로 남겨 두세요.")
             }
             HealthText("담당자 (선택)", owner, { owner = it }, 60)
             HealthText("메모 (선택)", note, { note = it }, 500, true)
+            if (original != null) {
+                HealthText("정정 사유 (필수)", reason, { reason = it }, 200)
+                Text("기존 내용과 사유를 남기고 이 회차만 정정해요.")
+                original.corrections().asReversed().forEach { item ->
+                    val before = item.before
+                    Text("정정 전 · " + listOf(before.status, before.actual.replace('T', ' '),
+                        before.owner, before.note).filter { it.isNotBlank() }.joinToString(" · "))
+                    Text("${item.changedAt.take(16).replace('T', ' ')} · ${item.reason}")
+                }
+            }
         }
     }
 }

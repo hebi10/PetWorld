@@ -50,7 +50,9 @@ class PreventionTest {
             rows = listOf(confirmed.copy(paused = true)), ready = true).healthReminder(matches))
         assertEquals(HealthReminderState(true, "09:30"),
             RoutineState(rows = listOf(confirmed), ready = true).healthReminder(matches))
-        assertEquals(HealthReminderState(false, "09:30"),
+        assertEquals(HealthReminderState(false, "09:30", needsConsent = false),
+            RoutineState(rows = listOf(confirmed.copy(notify = false, confirmed = false)), ready = true).healthReminder(matches))
+        assertEquals(HealthReminderState(false, "09:30", needsConsent = true),
             RoutineState(rows = listOf(confirmed.copy(confirmed = false)), ready = true).healthReminder(matches))
     }
 

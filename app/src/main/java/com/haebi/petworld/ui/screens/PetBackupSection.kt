@@ -142,7 +142,16 @@ fun PetBackupDialogs(state: PetBackupUiState, launchExport: (String) -> Unit) {
             onDismissRequest = state::dismissDialog,
             title = { Text("복원 완료") },
             text = { Text(stage.summary, modifier = Modifier.verticalScroll(rememberScrollState())) },
-            confirmButton = { TextButton(onClick = state::dismissDialog) { Text("확인") } },
+            confirmButton = {
+                if (stage.hasSchedules) TextButton(onClick = {
+                    state.dismissDialog()
+                    state.reviewReminders = true
+                }) { Text("알림 다시 설정") }
+                else TextButton(onClick = state::dismissDialog) { Text("확인") }
+            },
+            dismissButton = {
+                if (stage.hasSchedules) TextButton(onClick = state::dismissDialog) { Text("나중에") }
+            },
         )
         else -> Unit
     }

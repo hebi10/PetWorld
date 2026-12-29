@@ -39,6 +39,12 @@ class PetWorldSettingsCaptureTest {
         try {
             for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
                 seed(mode)
+                runBlocking {
+                    database.healthDao().insertAll(listOf("A", "B").map { name ->
+                        Prevention("접종", "1차", "", "", "실시", "09:00")
+                            .row("ui04-cat", name, LocalDate.now().toString())
+                    })
+                }
                 val folder = File(root, mode.name.lowercase()).apply { mkdirs() }
                 ActivityScenario.launch(MainActivity::class.java).use {
                     seen("나비의 하루")
@@ -71,9 +77,12 @@ class PetWorldSettingsCaptureTest {
 
                     tap("삭제 내용 확인")
                     seen("프로필을 삭제하시겠습니까?")
+                    seen("생활 기록 0건")
+                    seen("건강수첩 2건")
                     capture(folder, "S33-delete-first")
                     tap("계속")
                     seen("최종 삭제 확인")
+                    seen("건강수첩 2건")
                     capture(folder, "S33-delete-final")
                     tap("취소")
                     seen("나비")
@@ -82,6 +91,8 @@ class PetWorldSettingsCaptureTest {
                 }
                 assertTrue(File(folder, "S30-settings-compact.png").isFile)
                 assertTrue(File(folder, "S16-manager-after-cancel.png").isFile)
+                runBlocking { check(database.healthDao().forPet("ui04-cat").size == 2) }
+                seed(mode)
                 verifyHealthBook(mode)
             }
         } finally {

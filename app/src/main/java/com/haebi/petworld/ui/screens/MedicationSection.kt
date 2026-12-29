@@ -118,21 +118,37 @@ private fun PrescriptionDetails(
                 val detail = listOf(event.actual.replace('T', ' '), event.owner, event.note)
                     .filter { it.isNotBlank() }.joinToString(" · ")
                 if (detail.isNotBlank()) Text(detail)
+                TextButton(onClick = { selected = dose.slot }) { Text("기록 정정 · 이력 보기") }
             }
         }
     }
     if (expand && filter && missed.size > count) TextButton(onClick = { count += 10 }) { Text("미확인 더 보기") }
     selected?.let { slot ->
-        DoseEditor(pet, plan, slot, save) { selected = null }
+        val original = entries.find { it.kind == DOSE && it.id == doseKey(plan.id, slot) }
+        DoseEditor(pet, plan, slot, original, save) { selected = null }
     }
     if (settings) {
         if (reminder == null) {
             HealthReminderUnavailableDialog(routines.failed, retryRoutines) { settings = false }
         } else {
-            var enabled by remember { mutableStateOf(reminder.enabled) }
-            HealthDialog("투약 알림", { settings = false }, { save(HealthChange(plan, plan, notify = enabled)) }) {
+            val enabledTimes = routines.rows.filter {
+                it.id.startsWith(plan.alarmPrefix()) && it.confirmed && it.notify && !it.paused
+            }.map { it.time }
+            val allEnabled = enabledTimes.size == rx.times.size
+            var choice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+            HealthDialog("투약 알림", { settings = false }, {
+                val selected = choice
+                if (selected == null) Result.success(Unit)
+                else save(HealthChange(plan, plan, notify = selected))
+            }) {
                 Text("${plan.title} · ${rx.times.joinToString()}")
-                HealthReminder(enabled) { enabled = it }
+                Text("현재 켜진 시각 · " + enabledTimes.joinToString().ifBlank { "없음" })
+                Text("변경하면 이 처방의 모든 시각에 적용돼요. 복원한 알림은 더보기에서 하나씩 켤 수 있어요.")
+                HealthReminder(choice ?: allEnabled) { if (it || choice == true || allEnabled) choice = it }
+                if (!allEnabled && enabledTimes.isNotEmpty()) {
+                    TextButton(onClick = { choice = false }) { Text("모든 시각 끄기") }
+                }
+                choice?.let { Text(if (it) "전체 알림을 켭니다." else "전체 알림을 끕니다.") }
             }
         }
     }
