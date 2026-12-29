@@ -1,5 +1,9 @@
 package com.haebi.petworld
 
+import com.haebi.petworld.data.CareDraft
+import com.haebi.petworld.data.CareType
+import com.haebi.petworld.data.toEntity
+import java.time.ZoneId
 import android.content.Context
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -48,6 +52,7 @@ class PetWorldQuickRecordCaptureTest {
                     tap("식사", description = "식사 기록 추가")
                     seen("나비 · 식사 기록")
                     capture(folder, "S06-food-from-quick")
+                    verifyFoodKindRows()
                     tap("닫기")
                     seen("나비의 하루")
 
@@ -65,6 +70,7 @@ class PetWorldQuickRecordCaptureTest {
                     if (mode == ThemeMode.LIGHT) {
                         verifyOptionalStoolCondition()
                         verifySavingOutsideThePreviousTypeFilter()
+                        verifyRecentMealOutsideWaterFilter()
                     }
                 }
                 assertTrue(File(folder, "S05-quick-record-sheet.png").isFile)
@@ -77,6 +83,25 @@ class PetWorldQuickRecordCaptureTest {
                 preferences.selectPet(null)
                 preferences.setThemeMode(ThemeMode.SYSTEM)
             }
+        }
+    }
+
+    private fun verifyFoodKindRows() {
+        val config = context.resources.configuration
+        val centers = listOf("사료", "습식", "간식", "기타").map { name ->
+            val bounds = device.wait(Until.findObject(By.text(name)), 2_000)?.visibleBounds
+            if (bounds == null || bounds.isEmpty) failWithScreen("식사 종류가 보이지 않습니다. $name")
+            bounds.centerY()
+        }
+        // Avoid an orphaned fourth option. Small label baseline differences are fine.
+        val tolerance = 8 * context.resources.displayMetrics.density
+        fun aligned(first: Int, second: Int) = kotlin.math.abs(centers[first] - centers[second]) <= tolerance
+        if (!aligned(0, 1) || !aligned(2, 3)) failWithScreen("식사 종류가 한쪽으로 치우쳤습니다.")
+        if (config.screenWidthDp >= 400 && config.fontScale <= 1f && !aligned(0, 3)) {
+            failWithScreen("일반 너비에서 식사 종류 4개가 한 행에 있어야 합니다.")
+        }
+        if ((config.screenWidthDp <= 360 || config.fontScale >= 1.3f) && aligned(0, 3)) {
+            failWithScreen("좁은 화면 또는 큰 글자에서는 식사 종류를 두 행으로 나눠야 합니다.")
         }
     }
 
@@ -140,8 +165,7 @@ class PetWorldQuickRecordCaptureTest {
         tap("무름")
         tap("기록 저장")
         seen("대변 1회 · 무름")
-        device.pressBack()
-        seen("기록 추가")
+        backToRecordList()
 
         tap("기록 추가")
         tap("배변", description = "배변 기록 추가")
@@ -167,8 +191,7 @@ class PetWorldQuickRecordCaptureTest {
         val urine = records.single { it.eliminationKind == "URINE" }
         assertNull(urine.stoolCondition)
         assertEquals(1, urine.eliminationCount)
-        device.pressBack()
-        seen("기록 추가")
+        backToRecordList()
     }
 
     private fun verifySavingOutsideThePreviousTypeFilter() {
@@ -182,9 +205,35 @@ class PetWorldQuickRecordCaptureTest {
         tap("기록 저장")
         seen("음수량")
         seen("미측정")
-        device.pressBack()
+        backToRecordList()
         seen("유형: 음수")
         seen("기록 1건")
+    }
+
+    private fun verifyRecentMealOutsideWaterFilter() {
+        val original = CareDraft(
+            petId = petId, type = CareType.FOOD, timezoneId = ZoneId.systemDefault().id,
+            occurredAt = System.currentTimeMillis() - 10L * 86_400_000L,
+            amount = "40", consumedAmount = "30", foodProductName = "기본 사료", note = "지난 관찰",
+        ).toEntity()
+        val dao = database.careDao()
+        runBlocking { dao.insertAll(listOf(original)) }
+        tap("기록 추가")
+        tap("최근 사료 40g 불러오기")
+        seen("나비 · 식사 기록")
+        seen("기본 사료")
+        runBlocking { assertEquals(1, dao.listForPet(petId).count { it.type == "FOOD" }) }
+        tap("기록 저장")
+        seen("나비의 식사 기록")
+        val meals = runBlocking { dao.listForPet(petId).filter { it.type == "FOOD" } }
+        assertEquals(2, meals.size)
+        val saved = meals.single { it.id != original.id }
+        assertEquals(original.foodServedMilli, saved.foodServedMilli)
+        assertEquals(original.foodProductName, saved.foodProductName)
+        assertNull(saved.foodConsumedMilli)
+        assertTrue(saved.occurredAt > original.occurredAt)
+        assertTrue(saved.note.isEmpty())
+        assertEquals(original, meals.single { it.id == original.id })
     }
 
     private fun selectUrineAndWaitForStoolOptionsToHide() {
@@ -211,27 +260,59 @@ class PetWorldQuickRecordCaptureTest {
         preferences.setThemeMode(mode)
     }
 
-    private fun dismissSystemDialog() {
-        repeat(2) {
-            val wait = device.wait(Until.findObject(By.text("Wait")), 500)
-            if (wait != null && device.hasObject(By.textContains("Pixel Launcher"))) {
-                wait.click()
-                device.waitForIdle()
-            }
+    // The emulator may put a launcher ANR over PetWorld after a wait has started.
+    // Never dismiss a PetWorld error or an unrelated system dialog.
+    private fun dismissLauncherAnr(): Boolean {
+        if (!device.hasObject(By.pkg("android").textContains("Pixel Launcher isn't responding"))) return false
+        val close = device.findObject(By.pkg("android").res("android", "aerr_close"))
+            ?: device.findObject(By.pkg("android").text("Close app"))
+            ?: return false
+        return try {
+            close.click()
+            device.waitForIdle()
+            true
+        } catch (_: androidx.test.uiautomator.StaleObjectException) {
+            false
         }
     }
 
-    private fun seen(text: String) {
-        dismissSystemDialog()
-        checkNotNull(device.wait(Until.findObject(By.textContains(text)), 12_000)) {
-            "UI-05 화면 텍스트가 없습니다: $text"
+    private fun backToRecordList() {
+        dismissLauncherAnr()
+        device.pressBack()
+        var retried = false
+        repeat(12) {
+            val interrupted = dismissLauncherAnr()
+            if (device.wait(Until.findObject(By.text("기록 추가")), 1_000) != null) return
+            // Retry only when the launcher intercepted Back and the detail is still open.
+            if (interrupted && !retried && device.currentPackageName == context.packageName &&
+                device.hasObject(By.text("목록으로"))
+            ) {
+                retried = true
+                device.pressBack()
+            }
         }
+        failWithScreen("UI-05 상세에서 기록 목록으로 돌아오지 못했습니다.")
+    }
+
+    private fun failWithScreen(message: String): Nothing {
+        val folder = File(root, "diagnostics").apply { mkdirs() }
+        device.takeScreenshot(File(folder, "failure.png"))
+        device.dumpWindowHierarchy(File(folder, "failure.xml"))
+        error(message)
+    }
+
+    private fun seen(text: String) {
+        repeat(12) {
+            dismissLauncherAnr()
+            if (device.wait(Until.findObject(By.textContains(text)), 1_000) != null) return
+        }
+        failWithScreen("UI-05 화면 텍스트가 없습니다: $text")
     }
 
     private fun tap(text: String, description: String? = null) {
         val selector = description?.let { By.desc(it) } ?: By.text(text)
         repeat(5) {
-            dismissSystemDialog()
+            dismissLauncherAnr()
             val target = device.wait(Until.findObject(selector), 2_000)
             if (target != null) {
                 try {
@@ -243,15 +324,21 @@ class PetWorldQuickRecordCaptureTest {
                 }
             }
         }
-        error("UI-05 버튼 클릭 실패: $text")
+        failWithScreen("UI-05 버튼 클릭 실패: $text")
     }
 
     private fun capture(folder: File, name: String) {
         device.waitForIdle()
         Thread.sleep(400)
         val file = File(folder, "$name.png")
-        check(device.takeScreenshot(file) && file.length() > 10_000) {
-            "UI-05 화면 PNG 저장 실패: $name"
+        repeat(5) {
+            dismissLauncherAnr()
+            if (device.currentPackageName == context.packageName &&
+                device.takeScreenshot(file) && file.length() > 10_000 &&
+                !dismissLauncherAnr() && device.currentPackageName == context.packageName
+            ) return
+            device.waitForIdle()
         }
+        failWithScreen("UI-05 화면 PNG 저장 실패: $name")
     }
 }

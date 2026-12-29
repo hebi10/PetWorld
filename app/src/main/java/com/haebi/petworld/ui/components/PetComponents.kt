@@ -1,5 +1,7 @@
 package com.haebi.petworld.ui.components
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -23,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 import com.haebi.petworld.ui.theme.PetSpacing
 
@@ -35,7 +35,7 @@ fun PetSurfaceCard(
     Surface(
         modifier = modifier,
         color = MaterialTheme.colorScheme.surface,
-        shape = RectangleShape,
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
@@ -60,11 +60,11 @@ fun PetPrimaryButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.heightIn(min = PetSpacing.minTouchTarget),
-        shape = RectangleShape,
+        shape = MaterialTheme.shapes.medium,
         elevation = null,
-        contentPadding = PaddingValues(horizontal = PetSpacing.large),
+        contentPadding = PaddingValues(horizontal = PetSpacing.large, vertical = PetSpacing.small),
     ) {
-        Text(label)
+        Text(label, style = MaterialTheme.typography.titleSmall)
     }
 }
 
@@ -79,8 +79,8 @@ fun PetSecondaryButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.heightIn(min = PetSpacing.minTouchTarget),
-        shape = RectangleShape,
-        contentPadding = PaddingValues(horizontal = PetSpacing.large),
+        shape = MaterialTheme.shapes.medium,
+        contentPadding = PaddingValues(horizontal = PetSpacing.large, vertical = PetSpacing.small),
     ) {
         Text(label)
     }
@@ -92,6 +92,7 @@ internal fun PetSettingsAction(
     onClick: () -> Unit,
     enabled: Boolean = true,
     value: String? = null,
+    icon: ImageVector? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget)
@@ -101,6 +102,7 @@ internal fun PetSettingsAction(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+        if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
             color = if (enabled) MaterialTheme.colorScheme.onSurface else secondary)
         if (value != null) Text(value, color = secondary, style = MaterialTheme.typography.bodyMedium)

@@ -4,15 +4,14 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
 
 private val PetShapes = Shapes(
-    extraSmall = RoundedCornerShape(0.dp),
-    small = RoundedCornerShape(0.dp),
-    medium = RoundedCornerShape(0.dp),
-    large = RoundedCornerShape(0.dp),
-    extraLarge = RoundedCornerShape(0.dp),
+    extraSmall = RoundedCornerShape(PetCorners.label),
+    small = RoundedCornerShape(PetCorners.control),
+    medium = RoundedCornerShape(PetCorners.control),
+    large = RoundedCornerShape(PetCorners.group),
+    extraLarge = RoundedCornerShape(PetCorners.sheet),
 )
 
 @Composable

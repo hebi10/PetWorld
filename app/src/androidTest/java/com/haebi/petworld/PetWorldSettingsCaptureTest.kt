@@ -1,5 +1,6 @@
 package com.haebi.petworld
 
+import com.haebi.petworld.ui.theme.useCompactPetLayout
 import android.content.Context
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -38,9 +39,19 @@ class PetWorldSettingsCaptureTest {
                     tap("더보기")
                     seen("등록 2개")
                     seen("프로필 관리")
-                    seen("반려동물 추가")
+                    val layout = context.resources.configuration
+                    val compact = useCompactPetLayout(layout.screenWidthDp, layout.fontScale)
+                    val addLabel = if (compact) "추가" else "반려동물 추가"
+                    check(device.wait(Until.hasObject(By.desc("반려동물 추가").enabled(true)), 6_000)) {
+                        "반려동물 추가 동작을 찾을 수 없습니다."
+                    }
+                    check(device.hasObject(By.text(addLabel))) {
+                        "현재 화면 크기에 맞는 반려동물 추가 문구가 보이지 않습니다."
+                    }
                     seen("일정과 알림")
+                    seen("이 기기 전체")
                     seen("데이터 관리")
+                    seen("백업 상태")
                     seen("암호화 백업 생성")
                     seen("백업 파일 복원")
                     capture(folder, "S30-settings-compact")

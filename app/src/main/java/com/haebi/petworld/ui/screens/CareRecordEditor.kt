@@ -1,5 +1,6 @@
 package com.haebi.petworld.ui.screens
 
+import com.haebi.petworld.ui.components.PetSegmentedOptions
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -30,11 +31,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -71,8 +72,10 @@ import com.haebi.petworld.data.displayValue
 import com.haebi.petworld.data.isConfirmedNoIntake
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.toDraft
-import com.haebi.petworld.ui.components.PetPrimaryButton
 import com.haebi.petworld.ui.components.PetFormOptions
+import com.haebi.petworld.ui.components.PetPrimaryButton
+import com.haebi.petworld.ui.components.PetSecondaryButton
+import com.haebi.petworld.ui.components.PetSurfaceCard
 import com.haebi.petworld.ui.theme.PetSpacing
 import kotlinx.coroutines.launch
 import java.time.ZoneId
@@ -92,11 +95,13 @@ private fun <T> ChoiceRow(
 
 @Composable
 private fun CareFormFields(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
-        content = content,
-    )
+    PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -134,7 +139,7 @@ private fun CareFormTextField(
         suffix = if (suffixText == null) null else {
             { Text(suffixText, style = MaterialTheme.typography.bodyMedium) }
         },
-        shape = RectangleShape,
+        shape = MaterialTheme.shapes.medium,
         isError = isError,
         modifier = modifier,
     )
@@ -142,9 +147,7 @@ private fun CareFormTextField(
 
 @Composable
 private fun FoodPortionFields(
-    unit: PortionUnit,
-    served: String,
-    consumed: String,
+    draft: CareDraft,
     onUnitChange: (PortionUnit) -> Unit,
     onServedChange: (String) -> Unit,
     onConsumedChange: (String) -> Unit,
@@ -152,6 +155,9 @@ private fun FoodPortionFields(
     validationAttempt: Int,
     enabled: Boolean,
 ) {
+    val unit = draft.foodUnit
+    val served = draft.amount
+    val consumed = draft.consumedAmount
     val providedFocus = remember { FocusRequester() }
     val consumedFocus = remember { FocusRequester() }
     val providedScroll = remember { BringIntoViewRequester() }
@@ -196,9 +202,19 @@ private fun FoodPortionFields(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(PetSpacing.small),
     ) {
-        ChoiceRow("단위", unit, PortionUnit.entries, { it.label }, enabled, onUnitChange)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+        ) {
+            Text("급여량", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            PetSegmentedOptions(PortionUnit.entries, unit, { it.label },
+                modifier = Modifier.widthIn(max = 136.dp).semantics { contentDescription = "급여 단위" },
+                enabled = enabled, onSelect = onUnitChange)
+        }
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stacked = maxWidth < 360.dp || LocalDensity.current.fontScale >= 1.3f
+            // The breakpoint is measured before the card's horizontal inset.
+            val stacked = maxWidth + PetSpacing.large * 2 < 360.dp || LocalDensity.current.fontScale >= 1.3f
             if (stacked) {
                 Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
                     providedField(Modifier.fillMaxWidth())
@@ -214,17 +230,46 @@ private fun FoodPortionFields(
                 }
             }
         }
+        Text("제공량 더하기", style = MaterialTheme.typography.labelLarge)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+        ) {
+            for (step in listOf(10, 30)) {
+                val next = draft.addServing(step)
+                PetSecondaryButton(
+                    label = "+$step${unit.label}",
+                    modifier = Modifier.weight(1f).semantics {
+                        contentDescription = "제공량 $step${unit.label} 더하기"
+                    },
+                    enabled = enabled && next != null,
+                    onClick = { next?.let { onServedChange(it.amount) } },
+                )
+            }
+        }
         val noIntake = isConfirmedNoIntake(consumed)
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget)
-                .toggleable(value = noIntake, enabled = enabled, role = Role.Checkbox) { checked ->
-                    onConsumedChange(if (checked) "0" else "")
-                },
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(checked = noIntake, onCheckedChange = null, enabled = enabled)
-            Text("안 먹음 (0${unit.label})", style = MaterialTheme.typography.bodyLarge)
+            PetSecondaryButton(
+                label = "다 먹음",
+                modifier = Modifier.weight(1f),
+                enabled = enabled && CareValidation.foodPortionError(draft) != FoodPortionError.PROVIDED_AMOUNT,
+                onClick = { onConsumedChange(served) },
+            )
+            Row(
+                modifier = Modifier.weight(1f).heightIn(min = PetSpacing.minTouchTarget)
+                    .toggleable(value = noIntake, enabled = enabled, role = Role.Checkbox) { checked ->
+                        onConsumedChange(if (checked) "0" else "")
+                    },
+                horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = noIntake, onCheckedChange = null, enabled = enabled)
+                Text("안 먹음 (0${unit.label})", style = MaterialTheme.typography.bodyMedium)
+            }
         }
         Text(
             "섭취량을 모르면 비워 두세요. 단위를 바꾸면 두 값을 다시 입력해야 합니다.",
@@ -244,6 +289,8 @@ fun CareRecordEditor(
     onSaved: (CareEntity) -> Unit,
     onBack: () -> Unit,
     targetLabel: String = pet.name,
+    recentFood: CareEntity? = null,
+    prefillFood: Boolean = false,
 ) {
     val startedAt = rememberSaveable(pet.id, type, existing?.id) { System.currentTimeMillis() }
     val startedZone = rememberSaveable(pet.id, type, existing?.id) { ZoneId.systemDefault().id }
@@ -256,18 +303,22 @@ fun CareRecordEditor(
             amount = if (type == CareType.ELIMINATION) "1" else "",
         )
     }
-    var amount by rememberSaveable(pet.id, type, existing?.id) { mutableStateOf(original.amount) }
+    val recentMeal = remember(original, recentFood) { original.withRecentFood(recentFood) }
+    // Only a deliberate selection in the record sheet can seed a new draft.
+    // Never key rememberSaveable on the recent record, which may refresh while typing.
+    val initial = if (prefillFood && recentMeal != null) recentMeal else original
+    var amount by rememberSaveable(pet.id, type, existing?.id) { mutableStateOf(initial.amount) }
     var consumed by rememberSaveable(pet.id, type, existing?.id) {
         mutableStateOf(original.consumedAmount)
     }
     var foodProductName by rememberSaveable(pet.id, type, existing?.id) {
-        mutableStateOf(original.foodProductName)
+        mutableStateOf(initial.foodProductName)
     }
     var foodKind by rememberSaveable(pet.id, type, existing?.id) {
-        mutableStateOf(original.foodKind)
+        mutableStateOf(initial.foodKind)
     }
     var foodUnit by rememberSaveable(pet.id, type, existing?.id) {
-        mutableStateOf(original.foodUnit)
+        mutableStateOf(initial.foodUnit)
     }
     var measured by rememberSaveable(pet.id, type, existing?.id) {
         mutableStateOf(original.waterMeasured)
@@ -290,12 +341,16 @@ fun CareRecordEditor(
     }
     var photoUri by rememberSaveable(pet.id, type, existing?.id) { mutableStateOf<String?>(null) }
     var removePhoto by rememberSaveable(pet.id, type, existing?.id) { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var foodPortionError by remember { mutableStateOf<FoodPortionError?>(null) }
-    var validationAttempt by remember { mutableStateOf(0) }
+    var saving by remember(pet.id, type, existing?.id) { mutableStateOf(false) }
+    var error by rememberSaveable(pet.id, type, existing?.id) { mutableStateOf<String?>(null) }
+    var foodPortionError by rememberSaveable(pet.id, type, existing?.id) { mutableStateOf<FoodPortionError?>(null) }
+    var validationAttempt by remember(pet.id, type, existing?.id) { mutableStateOf(0) }
     val keyboard = LocalSoftwareKeyboardController.current
-    var confirmExit by remember { mutableStateOf(false) }
+    var confirmExit by rememberSaveable(pet.id, type, existing?.id) { mutableStateOf(false) }
+    var confirmRecent by rememberSaveable(pet.id, type, existing?.id, recentFood?.id, recentFood?.updatedAt) {
+        mutableStateOf(false)
+    }
+    var pendingUnit by rememberSaveable(pet.id, type, existing?.id) { mutableStateOf<PortionUnit?>(null) }
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) { photoUri = uri.toString(); removePhoto = false }
@@ -331,6 +386,16 @@ fun CareRecordEditor(
             foodPortionError = null
             error = null
         }
+    }
+
+    fun applyFood(values: CareDraft) {
+        foodKind = values.foodKind
+        foodProductName = values.foodProductName
+        foodUnit = values.foodUnit
+        amount = values.amount
+        consumed = values.consumedAmount
+        foodPortionError = null
+        error = null
     }
 
     fun dismiss() {
@@ -375,26 +440,49 @@ fun CareRecordEditor(
             CareFormFields {
                 when (type) {
                     CareType.FOOD -> {
-                        ChoiceRow("종류", foodKind, FoodKind.entries, { it.label }, !saving) { foodKind = it }
+                        if (recentMeal != null) {
+                            PetSecondaryButton(
+                                label = "최근 식사 불러오기 · ${recentMeal.foodKind.label} " +
+                                    "${recentMeal.amount}${recentMeal.foodUnit.label}",
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !saving,
+                                onClick = {
+                                    if (draft == original) applyFood(recentMeal) else confirmRecent = true
+                                },
+                            )
+                        }
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            if (maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.3f) {
+                                ChoiceRow("종류", foodKind, FoodKind.entries, { it.label }, !saving) { foodKind = it }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
+                                    Text("종류", style = MaterialTheme.typography.labelLarge)
+                                    PetSegmentedOptions(FoodKind.entries, foodKind, { it.label },
+                                        enabled = !saving) { foodKind = it }
+                                }
+                            }
+                        }
                         CareFormTextField(
                             value = foodProductName,
                             enabled = !saving,
-                            onValueChange = { foodProductName = it.take(101) },
+                            onValueChange = {
+                                foodProductName = it.take(101)
+                                if (foodPortionError == null) error = null
+                            },
                             label = "제품명 (선택)",
                         )
                         FoodPortionFields(
-                            unit = foodUnit,
+                            draft = draft,
                             enabled = !saving,
-                            served = amount,
-                            consumed = consumed,
                             issue = foodPortionError,
                             validationAttempt = validationAttempt,
                             onUnitChange = { selectedUnit ->
                                 if (foodUnit != selectedUnit) {
-                                    amount = ""
-                                    consumed = ""
-                                    foodUnit = selectedUnit
-                                    clearPortionError()
+                                    if (amount.isNotBlank() || consumed.isNotBlank()) {
+                                        pendingUnit = selectedUnit
+                                    } else {
+                                        applyFood(draft.withFoodUnit(selectedUnit))
+                                    }
                                 }
                             },
                             onServedChange = { amount = careNumberInput(it); clearPortionError() },
@@ -408,7 +496,7 @@ fun CareRecordEditor(
                             CareFormTextField(
                                 value = amount,
                                 enabled = !saving,
-                                onValueChange = { amount = careNumberInput(it) },
+                                onValueChange = { amount = careNumberInput(it); error = null },
                                 label = "음수량 (mL) · 필수",
                                 supportingText = "마신 양만 입력하세요. 마시지 않은 것을 확인했다면 0mL입니다.",
                                 keyboardType = KeyboardType.Number,
@@ -430,7 +518,7 @@ fun CareRecordEditor(
                         CareFormTextField(
                             value = amount,
                             enabled = !saving,
-                            onValueChange = { amount = careNumberInput(it) },
+                            onValueChange = { amount = careNumberInput(it); error = null },
                             label = "횟수 (회)",
                             keyboardType = KeyboardType.Number,
                             suffixText = "회",
@@ -470,7 +558,7 @@ fun CareRecordEditor(
                         CareFormTextField(
                             value = amount,
                             enabled = !saving,
-                            onValueChange = { amount = careNumberInput(it) },
+                            onValueChange = { amount = careNumberInput(it); error = null },
                             label = "지속시간 (분)",
                             keyboardType = KeyboardType.Number,
                             suffixText = "분",
@@ -499,21 +587,29 @@ fun CareRecordEditor(
                     }
                 }
             }
-            CareObservationDateTime(
-                occurredAt = occurredAt,
-                enabled = !saving,
-                zone = zone,
-                onOccurredAtChange = { occurredAt = it },
-            )
-            CareFormTextField(
-                value = note,
-                enabled = !saving,
-                onValueChange = { note = it.take(2_001) },
-                label = "관찰 메모 (선택)",
-                singleLine = false,
-                minLines = 2,
-                maxLines = 6,
-            )
+            CareFormFields {
+                CareObservationDateTime(
+                    occurredAt = occurredAt,
+                    enabled = !saving,
+                    zone = zone,
+                    onOccurredAtChange = {
+                        occurredAt = it
+                        if (foodPortionError == null) error = null
+                    },
+                )
+                CareFormTextField(
+                    value = note,
+                    enabled = !saving,
+                    onValueChange = {
+                        note = it.take(2_001)
+                        if (foodPortionError == null) error = null
+                    },
+                    label = "관찰 메모 (선택)",
+                    singleLine = false,
+                    minLines = 2,
+                    maxLines = 6,
+                )
+            }
         }
         Column(
             modifier = Modifier.widthIn(max = PetSpacing.careFormMaxWidth)
@@ -563,6 +659,37 @@ fun CareRecordEditor(
                 },
             )
         }
+    }
+
+    val nextUnit = pendingUnit
+    val replacement = if (nextUnit != null) draft.withFoodUnit(nextUnit) else recentMeal?.takeIf { confirmRecent }
+    if (replacement != null && !saving) {
+        fun cancelChange() {
+            confirmRecent = false
+            pendingUnit = null
+        }
+        AlertDialog(
+            onDismissRequest = ::cancelChange,
+            title = {
+                Text(if (nextUnit != null) "단위를 ${nextUnit.label}로 바꿀까요?" else "최근 식사를 불러올까요?")
+            },
+            text = {
+                Text(
+                    if (nextUnit != null) {
+                        "제공량과 섭취량이 지워집니다. 새 단위로 다시 입력해 주세요."
+                    } else {
+                        "종류, 제품명, 단위, 제공량을 최근 식사 값으로 바꾸고 섭취량은 비웁니다. " +
+                            "작성 중인 관찰 시각과 메모는 유지됩니다."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { applyFood(replacement); cancelChange() }) {
+                    Text(if (nextUnit != null) "단위 변경" else "불러오기")
+                }
+            },
+            dismissButton = { TextButton(onClick = ::cancelChange) { Text("취소") } },
+        )
     }
 
     if (confirmExit) {

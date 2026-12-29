@@ -11,7 +11,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
@@ -51,7 +50,7 @@ internal fun CareEliminationPhotoField(
                     contentDescription = if (hasPhoto) "관찰 사진 미리보기" else "관찰 사진 없음"
                 },
                 size = 64.dp,
-                shape = RectangleShape,
+                shape = MaterialTheme.shapes.medium,
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             )
             Column(

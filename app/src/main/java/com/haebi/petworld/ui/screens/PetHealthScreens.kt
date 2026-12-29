@@ -1,29 +1,47 @@
 package com.haebi.petworld.ui.screens
 
+import androidx.compose.material3.LinearProgressIndicator
+import com.haebi.petworld.data.RoutineState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
 import com.haebi.petworld.data.AdoptionChecklist
-import com.haebi.petworld.data.milliText
+import com.haebi.petworld.data.CareDue
+import com.haebi.petworld.data.WeightUnit
+import com.haebi.petworld.data.displayValue
+import com.haebi.petworld.data.localDate
+import com.haebi.petworld.data.room.CareEntity
+import com.haebi.petworld.data.room.RoutineEntity
 import com.haebi.petworld.data.weightText
 import com.haebi.petworld.data.weightUnit
-import com.haebi.petworld.data.WeightUnit
-import com.haebi.petworld.data.CareDue
-import com.haebi.petworld.data.room.RoutineEntity
-import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.Row
-import androidx.compose.ui.Alignment
-import java.time.format.DateTimeFormatter
-import java.time.LocalDate
-import com.haebi.petworld.data.room.CareEntity
-import com.haebi.petworld.ui.components.PetEmptyState
+import com.haebi.petworld.ui.components.PetIcon
 import com.haebi.petworld.ui.components.PetPrimaryButton
+import com.haebi.petworld.ui.components.PetSecondaryButton
+import com.haebi.petworld.ui.components.PetSettingsAction
 import com.haebi.petworld.ui.components.PetSurfaceCard
+import com.haebi.petworld.ui.icons.PetIcons
 import com.haebi.petworld.ui.theme.PetSpacing
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 internal data class RecentWeightSummary(
     val entries: List<CareEntity>,
@@ -42,15 +60,21 @@ internal fun recentWeightSummary(records: List<CareEntity>): RecentWeightSummary
     return RecentWeightSummary(measured, latest, previous, difference)
 }
 
-internal fun formatWeightDifference(grams: Long): String = when {
-    grams > 0L -> "+${milliText(grams)}kg"
-    grams < 0L -> "-${milliText(-grams)}kg"
-    else -> "0kg"
-}
+internal fun formatWeightDifference(grams: Long, unit: WeightUnit = WeightUnit.KG): String =
+    (if (grams > 0L) "+" else "") + weightText(grams, unit)
+
+internal fun healthAppointments(upcoming: List<CareDue>, petId: String, today: LocalDate): List<CareDue> =
+    upcoming.filter {
+        it.routine.petId == petId && (it.routine.zoneId != null || it.routine.source == "vaccine") &&
+            it.localTime().toLocalDate() >= today
+    }.sortedBy { it.dueAt }.take(3)
 
 @Composable
 internal fun PetHealthScreen(
     upcoming: List<CareDue>,
+    routines: RoutineState,
+    retryRoutines: () -> Unit,
+    today: LocalDate,
     onVisit: () -> Unit,
     onEdit: (RoutineEntity) -> Unit,
     petName: String,
@@ -61,104 +85,146 @@ internal fun PetHealthScreen(
     checklist: AdoptionChecklist,
     onSaveChecklist: suspend (AdoptionChecklist) -> Result<Unit>,
 ) {
-    val summary = recentWeightSummary(records)
-    val measured = summary.entries
-
+    val summary = remember(records) { recentWeightSummary(records) }
     Text(
         "${petName}의 체중·건강",
         modifier = Modifier.semantics { heading() },
         style = MaterialTheme.typography.headlineLarge,
     )
-
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("다가오는 일정", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-        TextButton(onClick = onVisit) { Text("병원 일정 추가") }
-    }
-    val appointments = upcoming.filter {
-        it.routine.petId == petId && (it.routine.zoneId != null || it.routine.source == "vaccine") &&
-            it.localTime().toLocalDate() >= LocalDate.now()
-    }
-    val allowed = reminderAllowed()
-    if (appointments.isEmpty()) Text("예정된 병원 일정이 없어요.",
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    appointments.take(3).forEach { item ->
-        TextButton(onClick = { onEdit(item.routine) }) {
-            val row = item.routine
-            val date = item.localTime().format(DateTimeFormatter.ofPattern("M월 d일 HH:mm"))
-            Text("$date · ${row.title} · ${row.alertLabel(allowed)}")
+    Text("다가오는 일정", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    when {
+        routines.failed -> PetSurfaceCard(Modifier.fillMaxWidth()) {
+            Text("병원 일정을 불러오지 못했어요.", style = MaterialTheme.typography.bodyMedium)
+            PetSecondaryButton("일정 다시 불러오기", retryRoutines)
         }
+        !routines.ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        else -> AppointmentPanel(healthAppointments(upcoming, petId, today), onVisit, onEdit)
     }
-    PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-        Text("체중 요약", style = MaterialTheme.typography.titleLarge)
-        val latest = summary.latest
-        val previous = summary.previous
-        val difference = summary.differenceGrams
-        if (latest == null) {
-            Text(
-                "측정된 체중 기록이 없습니다.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            Text(
-                "최근 체중 ${weightText(latest.weightGrams!!, latest.weightUnit())}",
-                style = MaterialTheme.typography.titleLarge,
-            )
-            Text(
-                "최근 측정 ${latest.displayDateTime()}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (previous == null || difference == null) {
-                Text(
-                    "이전 측정값이 없어 변화량을 표시할 수 없습니다.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Text(
-                    "이전 체중 ${weightText(previous.weightGrams!!, previous.weightUnit())}",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    "이전 측정 ${previous.displayDateTime()}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    "직전 측정 대비 " + if (latest.weightUnit() == WeightUnit.G)
-                        (if (difference > 0) "+" else "") + "${difference}g" else formatWeightDifference(difference),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-        }
-    }
-
-    PetPrimaryButton(
-        label = "체중 기록",
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onAddWeight,
-    )
+    HealthWeightSummary(summary, onAddWeight)
     PetAdoptionChecklistCard(
         petId = petId,
         checklist = checklist,
         onSave = onSaveChecklist,
         showAdoptionTasks = false,
     )
-    Text("최근 체중 기록", style = MaterialTheme.typography.titleLarge)
-    if (measured.isEmpty()) {
-        PetEmptyState(
-            title = "체중 기록이 없습니다",
-            detail = "체중을 측정한 뒤 기록을 추가해 주세요.",
-        )
-    } else {
-        measured.asReversed().take(5).forEach { record ->
-            CareRecordRow(record, onClick = { onViewRecord(record.id) })
+    if (summary.entries.isNotEmpty()) {
+        Text("최근 체중 기록", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        PetSurfaceCard(Modifier.fillMaxWidth()) {
+            summary.entries.asReversed().take(5).forEachIndexed { index, record ->
+                if (index > 0) HorizontalDivider()
+                CareRecordRow(record, onClick = { onViewRecord(record.id) })
+            }
         }
     }
     Text(
-        "체중의 이전 측정값과의 차이를 표시하며, 건강 진단이 아닙니다.",
+        "체중 변화는 직전 측정값과의 차이이며 건강 진단이 아닙니다.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun AppointmentPanel(
+    appointments: List<CareDue>,
+    onVisit: () -> Unit,
+    onEdit: (RoutineEntity) -> Unit,
+) {
+    val allowed = reminderAllowed()
+    PetSurfaceCard(Modifier.fillMaxWidth()) {
+        if (appointments.isEmpty()) {
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(PetSpacing.small),
+            ) {
+                PetIcon(PetIcons.Calendar, contentDescription = null)
+                Text("예정된 병원 일정이 없어요.", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium)
+                PetSecondaryButton("병원 일정 추가", onClick = onVisit)
+            }
+        } else {
+            appointments.forEachIndexed { index, item ->
+                if (index > 0) HorizontalDivider()
+                val row = item.routine
+                val date = item.localTime().format(DateTimeFormatter.ofPattern("M월 d일 HH:mm"))
+                PetSettingsAction(
+                    label = "$date · ${row.title} · ${row.alertLabel(allowed)}",
+                    onClick = { onEdit(row) },
+                )
+            }
+            PetSecondaryButton("병원 일정 추가", onClick = onVisit, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun HealthWeightSummary(summary: RecentWeightSummary, onAddWeight: () -> Unit) {
+    val latest = summary.latest
+    val previous = summary.previous
+    val difference = summary.differenceGrams
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    PetSurfaceCard(Modifier.fillMaxWidth()) {
+        Text("체중 요약", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        if (latest == null) {
+            Text("측정한 체중을 기록하면 변화를 확인할 수 있어요.",
+                color = secondary, style = MaterialTheme.typography.bodyMedium)
+        } else {
+            Text("최근 측정 ${latest.displayDateTime()}", color = secondary, style = MaterialTheme.typography.bodyMedium)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val value = latest.displayValue()
+                val stacked = maxWidth < 288.dp || LocalDensity.current.fontScale >= 1.3f || value.length > 7
+                val valueStyle = MaterialTheme.typography.headlineLarge
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
+                        Text(
+                            buildAnnotatedString {
+                                append("최근 체중 ")
+                                withStyle(valueStyle.toSpanStyle()) { append(value) }
+                            },
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = valueStyle.lineHeight),
+                        )
+                        if (difference != null) {
+                            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
+                                Text(
+                                    "직전 측정 대비 ${formatWeightDifference(difference, latest.weightUnit())}",
+                                    modifier = Modifier.padding(horizontal = PetSpacing.small, vertical = PetSpacing.xSmall),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                        if (stacked && previous != null) {
+                            RecentWeightGraph(summary.entries, Modifier.fillMaxWidth())
+                        }
+                    }
+                    if (!stacked && previous != null) {
+                        RecentWeightGraph(summary.entries, Modifier.width(92.dp))
+                    }
+                }
+            }
+            if (previous != null) {
+                Text("이전 체중 ${previous.displayValue()} · ${previous.displayDateTime()}",
+                    color = secondary, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        PetPrimaryButton(
+            label = if (latest == null) "첫 체중 기록" else "체중 기록",
+            onClick = onAddWeight,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun RecentWeightGraph(entries: List<CareEntity>, modifier: Modifier) {
+    val trend = remember(entries) { weightTrendData(entries.takeLast(5)) }
+    val days = trend.entries.map { it.localDate() }
+    WeightPlot(
+        trend = trend,
+        dates = days.min()..days.max(),
+        scale = weightChartScale(requireNotNull(trend.minimumGrams), requireNotNull(trend.maximumGrams)),
+        modifier = modifier.height(48.dp),
+        drawGrid = false,
     )
 }

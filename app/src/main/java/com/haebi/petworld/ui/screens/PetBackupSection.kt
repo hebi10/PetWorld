@@ -1,5 +1,15 @@
 package com.haebi.petworld.ui.screens
 
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import com.haebi.petworld.ui.components.PetSurfaceCard
+import com.haebi.petworld.ui.icons.PetIcons
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.catch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,16 +72,32 @@ fun PetBackupSection(
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
             )
-            val lastBackup by state.lastBackupMillis.collectAsStateWithLifecycle(initialValue = null)
-            Text(
-                lastBackup?.let { millis ->
-                    "최근 백업 생성 · " + BACKUP_DATE.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
-                } ?: "최근 백업 생성 일시가 없습니다.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            PetSettingsAction("암호화 백업 생성", state::startExport, enabled)
-            PetSettingsAction("백업 파일 복원", { state.chooseRestoreFile(onPickRestore) }, enabled)
+            val history = remember(state) {
+                state.lastBackupMillis.map { time ->
+                    if (time == null) "이 기기에 백업 기록 없음"
+                    else "최근 백업 생성 · " + BACKUP_DATE.format(Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()))
+                }.catch { emit("백업 기록을 불러오지 못했어요.") }
+            }
+            val statusLabel by history.collectAsStateWithLifecycle(initialValue = "백업 확인 중")
+            PetSurfaceCard(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+                ) {
+                    Icon(PetIcons.Info, null, Modifier.size(22.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("백업 상태", style = MaterialTheme.typography.titleSmall)
+                        Text(statusLabel, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                PetSettingsAction("암호화 백업 생성", state::startExport, enabled, icon = PetIcons.Lock)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                PetSettingsAction("백업 파일 복원", { state.chooseRestoreFile(onPickRestore) }, enabled,
+                    icon = PetIcons.Import)
+            }
         } else PetSecondaryButton(
             label = "백업 파일 복원",
             modifier = Modifier.fillMaxWidth(),
@@ -240,7 +266,7 @@ private fun RestoreConfirmationDialog(state: PetBackupUiState, stage: BackupStag
                 verticalArrangement = Arrangement.spacedBy(PetSpacing.medium),
             ) {
                 item {
-                    Text("기존 자료와 화면 설정이 백업 내용으로 교체됩니다. 이 작업은 되돌릴 수 없습니다.",
+                    Text("현재 프로필, 기록, 사진, 일정과 화면 설정이 백업 내용으로 교체됩니다. 이 작업은 되돌릴 수 없습니다.",
                         color = MaterialTheme.colorScheme.error)
                 }
                 item {

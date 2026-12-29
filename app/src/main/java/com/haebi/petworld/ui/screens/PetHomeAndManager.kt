@@ -1,5 +1,13 @@
 package com.haebi.petworld.ui.screens
 
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.haebi.petworld.ui.theme.PetCorners
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +59,6 @@ import com.haebi.petworld.data.ageLabel
 import com.haebi.petworld.data.identity
 import com.haebi.petworld.data.displayValue
 import com.haebi.petworld.ui.components.PetAvatar
-import com.haebi.petworld.ui.components.PetEmptyState
 import com.haebi.petworld.ui.components.PetIcon
 import com.haebi.petworld.ui.components.PetPrimaryButton
 import com.haebi.petworld.ui.components.PetSecondaryButton
@@ -74,7 +81,7 @@ private fun homeRecordTimeLabel(record: CareEntity, today: LocalDate): String {
     val observation = Instant.ofEpochMilli(record.occurredAt).atZone(record.displayRecordZone())
     val day = observation.toLocalDate()
     return when {
-        day == today -> "오늘 ${observation.format(homeTimeFormat)}"
+        day == today -> observation.format(homeTimeFormat)
         day == today.minusDays(1) -> "어제 ${observation.format(homeTimeFormat)}"
         day.year == today.year -> observation.format(homeMonthDayTimeFormat)
         else -> observation.format(homeFullTimeFormat)
@@ -103,26 +110,15 @@ fun PetHomeScreen(
     val todayRecords = remember(petRecords, today) { petRecords.filter { it.localDate() == today } }
     val latestByType = remember(petRecords, selected.id) { latestCareByType(petRecords, selected.id) }
     val recentSection: @Composable () -> Unit = {
-        if (all) {
-            Text("최근 기록", style = MaterialTheme.typography.titleLarge)
-            if (recent.isEmpty()) Text("아직 입력한 기록이 없습니다")
-            recent.forEach { record ->
-                profiles.find { it.id == record.petId }?.let { pet ->
-                    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .clickable(role = Role.Button) { onOpenRecent(record) }.padding(vertical = PetSpacing.small)) {
-                        Text("${pet.identity(profiles)} · ${homeRecordTimeLabel(record, today)}",
-                            style = MaterialTheme.typography.bodyMedium)
-                        Text("${CareType.valueOf(record.type).label} · ${record.displayValue()}",
-                            style = MaterialTheme.typography.titleMedium)
-                    }
-                    HorizontalDivider()
-                }
-            }
-        } else PetHomeRecentRecords(petRecords, onViewRecord)
+        PetHomeRecentRecords(
+            records = if (all) recent else petRecords, today = today,
+            profiles = if (all) profiles else emptyList(),
+            onOpen = { if (all) onOpenRecent(it) else onViewRecord(it.id) },
+        )
     }
     val mainContent: @Composable () -> Unit = {
         if (all) Text("모두의 하루", style = MaterialTheme.typography.headlineMedium)
-        else PetHomeIntro(selected, today, onEdit)
+        else PetHomeIntro(selected, today, todayRecords.size, onEdit)
         schedule()
         QuickActions(onQuickAdd, onAddType)
         if (!expandedLayout) recentSection()
@@ -169,9 +165,13 @@ fun PetHomeScreen(
 private fun PetHomeIntro(
     selected: PetProfile,
     today: LocalDate,
+    todayCount: Int,
     onEdit: () -> Unit,
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.large)
+            .padding(horizontal = PetSpacing.large, vertical = PetSpacing.small),
+    ) {
         val compactLayout = useCompactPetLayout(maxWidth.value.toInt(), LocalDensity.current.fontScale)
         Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
             Row(
@@ -199,17 +199,24 @@ private fun PetHomeIntro(
                 if (selected.birthday != null || selected.estimatedAgeYears != null)
                     selected.ageLabel(today) else null,
             )
-            Text(
-                profileSummary.joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
+            ) {
+                Text(profileSummary.joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("오늘 기록 ${todayCount}건",
+                    modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+                        .padding(horizontal = PetSpacing.small, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelMedium)
+            }
             if (selected.notes.isNotBlank()) {
                 Text(
                     "주의사항 · ${selected.notes}",
-                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.extraSmall)
+                        .padding(horizontal = PetSpacing.small, vertical = PetSpacing.xSmall),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -229,13 +236,7 @@ private fun PetHomeDailySummary(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
         Text("오늘의 기록 요약", style = MaterialTheme.typography.titleLarge)
-        val types = listOf(
-            CareType.FOOD to PetIcons.Food,
-            CareType.WATER to PetIcons.Water,
-            CareType.ELIMINATION to PetIcons.Elimination,
-            CareType.ACTIVITY to PetIcons.Activity,
-            CareType.WEIGHT to PetIcons.Weight,
-        )
+        val types = PetIcons.careOptions
         PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val columns = when {
@@ -318,7 +319,7 @@ private fun TodayCareItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "마지막 ${homeRecordTimeLabel(latest, today)}",
+                    "마지막 " + (if (latest.localDate() == today) "오늘 " else "") + homeRecordTimeLabel(latest, today),
                     modifier = Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
@@ -332,25 +333,37 @@ private fun TodayCareItem(
 @Composable
 private fun QuickActions(onQuickAdd: () -> Unit, add: (CareType) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
-        TextButton(onClick = onQuickAdd) {
-            Text("빠른 기록 추가", style = MaterialTheme.typography.titleMedium)
-            Icon(PetIcons.Chevron, contentDescription = null)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("빠른 기록", modifier = Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge)
+            TextButton(onClick = onQuickAdd) {
+                Text("빠른 기록 추가")
+                Icon(PetIcons.Chevron, contentDescription = null)
+            }
         }
-        val icons = listOf(CareType.FOOD to PetIcons.Food, CareType.WATER to PetIcons.Water,
-            CareType.ELIMINATION to PetIcons.Elimination, CareType.ACTIVITY to PetIcons.Activity,
-            CareType.WEIGHT to PetIcons.Weight)
+        val icons = PetIcons.careOptions
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val count = if (maxWidth < 300.dp || LocalDensity.current.fontScale >= 1.3f) 3 else 5
             Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
                 icons.chunked(count).forEach { group ->
-                    Row {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
                         group.forEach { (type, icon) ->
-                            Column(Modifier.weight(1f).heightIn(min = 56.dp)
-                                .clickable(role = Role.Button, onClickLabel = "${type.label} 기록 추가") { add(type) },
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                PetIcon(icon, contentDescription = null)
-                                Text(type.label, style = MaterialTheme.typography.bodyMedium)
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Column(
+                                    Modifier.fillMaxWidth().heightIn(min = 68.dp)
+                                        .clickable(role = Role.Button, onClickLabel = "${type.label} 기록 추가") { add(type) }
+                                        .padding(vertical = PetSpacing.small),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall, Alignment.CenterVertically),
+                                ) {
+                                    PetIcon(icon, contentDescription = null)
+                                    Text(type.label, style = MaterialTheme.typography.labelLarge)
+                                }
                             }
                         }
                         repeat(count - group.size) { Spacer(Modifier.weight(1f)) }
@@ -364,22 +377,58 @@ private fun QuickActions(onQuickAdd: () -> Unit, add: (CareType) -> Unit) {
 @Composable
 private fun PetHomeRecentRecords(
     records: List<CareEntity>,
-    onViewRecord: (String) -> Unit,
+    today: LocalDate,
+    profiles: List<PetProfile>,
+    onOpen: (CareEntity) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-        Text("최근 기록", style = MaterialTheme.typography.titleLarge)
-        // The Room feed is ordered by occurrence and creation, both descending.
-        val recent = records.take(5)
-        if (recent.isEmpty()) {
-            PetEmptyState(
-                title = "아직 입력한 기록이 없습니다",
-                detail = "빠른 기록으로 식사·음수·배변·활동·체중을 추가해 주세요.",
-            )
-        } else {
-            recent.forEach { record ->
-                CareRecordRow(record = record, onClick = { onViewRecord(record.id) })
+        Text("최근 기록", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        val items = records.asSequence()
+            .filter { row -> profiles.isEmpty() || profiles.any { it.id == row.petId } }
+            .take(5).toList()
+        Surface(
+            Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column {
+                if (items.isEmpty()) {
+                    Text("아직 입력한 기록이 없습니다. 위에서 첫 기록을 남겨 보세요.",
+                        Modifier.padding(PetSpacing.large), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                items.forEachIndexed { index, record ->
+                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    val petLabel = profiles.find { it.id == record.petId }?.identity(profiles)
+                    HomeRecordRow(record, today, petLabel) { onOpen(record) }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeRecordRow(record: CareEntity, today: LocalDate, petLabel: String?, onClick: () -> Unit) {
+    val type = CareType.valueOf(record.type)
+    val time = homeRecordTimeLabel(record, today)
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val stacked = LocalDensity.current.fontScale >= 1.3f
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget)
+            .clickable(role = Role.Button, onClickLabel = "${type.label} 기록 상세 보기", onClick = onClick)
+            .padding(horizontal = PetSpacing.medium, vertical = PetSpacing.small),
+        horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PetIcons.forRecord(type), null, modifier = Modifier
+            .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+            .padding(PetSpacing.small).size(20.dp))
+        Column(Modifier.weight(1f)) {
+            Text(listOfNotNull(petLabel, type.label).joinToString(" · "), style = MaterialTheme.typography.titleSmall)
+            Text(record.displayValue(), style = MaterialTheme.typography.bodyMedium, color = secondary)
+            if (stacked) Text(time, style = MaterialTheme.typography.labelMedium, color = secondary)
+        }
+        if (record.photoFile != null) Icon(PetIcons.Attachment, "사진 첨부", modifier = Modifier.size(18.dp))
+        if (!stacked) Text(time, style = MaterialTheme.typography.labelMedium, color = secondary)
     }
 }
 
@@ -395,7 +444,10 @@ fun PetSwitcherSheet(
     onDismiss: () -> Unit,
     onAll: (() -> Unit)? = null,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = PetCorners.sheet, topEnd = PetCorners.sheet),
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth()
                 .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp)
@@ -496,7 +548,7 @@ fun PetManagerScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        Text("보관하면 일정과 알림이 멈춰요. 보관을 해제한 뒤에는 알림을 다시 확인해 주세요.",
+        Text("보관한 프로필은 다시 꺼낼 수 있어요. 보관 중에는 일정과 알림이 멈추며, 해제한 뒤 알림을 다시 확인해 주세요.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val groups = listOf(
             false to profiles.filterNot { it.isArchived },
@@ -516,6 +568,7 @@ fun PetManagerScreen(
                 )
             }
             group.forEach { pet ->
+                val identity = pet.identity(profiles)
                 PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -531,7 +584,7 @@ fun PetManagerScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                "${pet.identity(profiles).removePrefix("${pet.name} · ")} · ${if (pet.isArchived) "보관됨" else "사용 중"}",
+                                "${identity.removePrefix("${pet.name} · ")} · ${if (pet.isArchived) "보관됨" else "사용 중"}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -553,7 +606,7 @@ fun PetManagerScreen(
                             label = if (pet.isArchived) "보관 해제" else "프로필 보관",
                             modifier = Modifier.weight(1f).semantics {
                                 contentDescription =
-                                    if (pet.isArchived) "${pet.name} 보관 해제" else "${pet.name} 프로필 보관"
+                                    if (pet.isArchived) "$identity 보관 해제" else "$identity 프로필 보관"
                             },
                             enabled = pendingId == null,
                             onClick = {
@@ -570,7 +623,7 @@ fun PetManagerScreen(
                             },
                         )
                         TextButton(
-                            modifier = Modifier.semantics { contentDescription = "${pet.name} 삭제 내용 확인" },
+                            modifier = Modifier.semantics { contentDescription = "$identity 삭제 내용 확인" },
                             enabled = pendingId == null && recordsLoaded,
                             onClick = {
                                 deletePet = pet
@@ -599,14 +652,18 @@ fun PetManagerScreen(
             },
             text = {
                 Text(
-                    if (deleteStage == 1)
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    text = if (deleteStage == 1)
                         "${target.identity(profiles)}의 프로필, 사진, 일정 ${scheduleCounts[target.id] ?: 0}건 및 연결된 기록 ${recordCounts[target.id] ?: 0}건이 함께 영구 삭제됩니다. 기록을 남기려면 취소한 후 보관해 주세요."
                     else "${target.identity(profiles)}의 기록 ${recordCounts[target.id] ?: 0}건과 일정 ${scheduleCounts[target.id] ?: 0}건을 포함한 모든 데이터를 삭제합니다. 복구할 수 없습니다."
                 )
             },
             confirmButton = {
                 TextButton(
-                    enabled = pendingId == null,
+                    enabled = pendingId == null && recordsLoaded,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = if (deleteStage == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    ),
                     onClick = {
                         if (deleteStage == 1) {
                             deleteStage = 2

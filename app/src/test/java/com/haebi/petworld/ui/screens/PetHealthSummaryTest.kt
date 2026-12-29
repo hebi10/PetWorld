@@ -1,6 +1,9 @@
 package com.haebi.petworld.ui.screens
 
 import com.haebi.petworld.data.CareDraft
+import com.haebi.petworld.data.CareDue
+import com.haebi.petworld.data.WeightUnit
+import com.haebi.petworld.data.room.RoutineEntity
 import com.haebi.petworld.data.CareType
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.toEntity
@@ -8,6 +11,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 class PetHealthSummaryTest {
     private val now = Instant.parse("2026-11-11T12:00:00Z").toEpochMilli()
@@ -79,5 +84,45 @@ class PetHealthSummaryTest {
         assertEquals(second, summary.latest)
         assertEquals(first, summary.previous)
         assertEquals(100L, summary.differenceGrams)
+    }
+
+    @Test fun healthAndStatisticsCompareDifferentStartingReadingsInTheLatestUnit() {
+        val first = record("first", CareType.WEIGHT, "4.4", now - 86_400_000L)
+        val before = record("before", CareType.WEIGHT, "4.6", now - 3_600_000L)
+        val last = record("last", CareType.WEIGHT, "4.5", now)
+            .copy(weightInputUnit = WeightUnit.G.name)
+        val records = listOf(before, last, first)
+        val health = recentWeightSummary(records)
+        val statistics = weightTrendData(records)
+
+        assertEquals("-100g", formatWeightDifference(health.differenceGrams!!, WeightUnit.G))
+        assertEquals("+100g", formatWeightDifference(statistics.changeGrams!!, WeightUnit.G))
+        assertEquals(2, statistics.measuredDays)
+        assertEquals(3, statistics.entries.size)
+        assertNull(weightTrendData(emptyList()).changeGrams)
+        assertNull(weightTrendData(listOf(first)).changeGrams)
+    }
+
+    @Test fun onlyTheNextThreeHealthEventsAreShownForTheSelectedPet() {
+        val today = LocalDate.of(2026, 12, 21)
+        val zone = ZoneId.systemDefault()
+        fun event(id: String, offset: Long, petId: String = "cat", source: String? = null): CareDue {
+            val at = today.plusDays(offset).atTime(10, 0)
+            val routine = RoutineEntity(
+                id, petId, id, at.toLocalDate().toString(), "10:00",
+                zoneId = if (source == null) zone.id else null,
+                source = source,
+            )
+            return CareDue(routine, at.toString(), at.atZone(zone).toInstant().toEpochMilli(), null)
+        }
+        val visits = listOf(
+            event("last", 3), event("dog", 0, petId = "dog"), event("past", -1),
+            event("other", 0, source = "walk"), event("second", 1, source = "vaccine"),
+            event("first", 0), event("third", 2),
+        )
+
+        assertEquals(listOf("first", "second", "third"),
+            healthAppointments(visits, "cat", today).map { it.routine.id })
+        assertEquals(listOf("dog"), healthAppointments(visits, "dog", today).map { it.routine.id })
     }
 }

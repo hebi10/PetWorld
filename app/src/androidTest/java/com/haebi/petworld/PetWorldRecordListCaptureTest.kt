@@ -57,6 +57,13 @@ class PetWorldRecordListCaptureTest {
                     seen("유형: 전체")
                     seen("기록 6건")
                     seen("120mL")
+                    val config = context.resources.configuration
+                    if (config.fontScale <= 1f && config.screenHeightDp >= 640) {
+                        val types = By.text(java.util.regex.Pattern.compile("식사|음수|배변|활동|체중"))
+                        check(device.findObjects(types).count { !it.visibleBounds.isEmpty } >= 3) {
+                            "기본 글자 크기의 기록 첫 화면에 세 줄 이상 보여야 합니다."
+                        }
+                    }
                     capture(folder, "S11-record-list")
 
                     tap("기간: 7일")
