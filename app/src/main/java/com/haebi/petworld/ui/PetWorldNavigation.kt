@@ -245,7 +245,7 @@ internal fun PetWorldApp(
             }
         }
     }
-    val today = observedLocalDate()    val today = observedLocalDate()
+    val today = observedLocalDate()
     var now by remember { mutableStateOf(Instant.now()) }
     LifecycleResumeEffect(Unit) {
         now = Instant.now()
