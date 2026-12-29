@@ -99,7 +99,7 @@ private fun PreventionEditor(
     var nextDose by rememberSaveable { mutableStateOf("") }
     var time by rememberSaveable { mutableStateOf(start?.time ?: alarmTime ?: "09:00") }
     var notify by rememberSaveable { mutableStateOf(armed) }
-    var image by remember { mutableStateOf<String?>(null) }
+    var image by rememberSaveable { mutableStateOf<String?>(null) }
     val done = status == "실시"
     val planned = status == "예정"
     val addingNext = done && next.isNotEmpty() && start?.status != "실시"
