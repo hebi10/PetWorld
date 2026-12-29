@@ -52,6 +52,7 @@ internal class RoutineRepository(private val db: PetWorldDatabase) {
                 }
                 is RoutineChange.Mark -> {
                     val event = change.event
+                    require(!event.routineId.startsWith("health:"))
                     val pet = active(event.petId)
                     val routines = dao.routines()
                     val old = dao.occurrences().firstOrNull {

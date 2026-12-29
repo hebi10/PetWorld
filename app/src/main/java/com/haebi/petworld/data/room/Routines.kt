@@ -63,7 +63,7 @@ interface RoutineDao {
     suspend fun reveal(petId: String)
     @Query("UPDATE routines SET confirmed = 0 WHERE petId = :petId")
     suspend fun disarm(petId: String)
-    @Query("UPDATE routines SET paused = 1, confirmed = 0 WHERE petId = :petId AND source IS NOT NULL AND source NOT IN ('vaccine', 'health')")
+    @Query("UPDATE routines SET paused = 1, confirmed = 0 WHERE petId = :petId AND source IS NOT NULL AND source != 'vaccine' AND id NOT LIKE 'health:%'")
     suspend fun pauseSuggestions(petId: String)
 }
 

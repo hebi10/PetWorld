@@ -65,7 +65,7 @@ internal fun TodayCare(
     val due = allDue.filter { it.routine.petId in ids }
     val scheduled = due.filter { it.localTime().toLocalDate() == today }
     val done = state.events.filter {
-        it.petId in ids && it.scheduledAt.take(10) == today.toString() && it.status != "PENDING"
+        !it.routineId.startsWith("health:") && it.petId in ids && it.scheduledAt.take(10) == today.toString() && it.status != "PENDING"
     }
     val next = due.firstOrNull { it.localTime().toLocalDate() > today }
     var expanded by rememberSaveable(ids) { mutableStateOf(false) }
@@ -227,7 +227,7 @@ internal fun CompletionHistory(
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val entries = remember(pet.id, state.events) {
-        state.events.filter { it.petId == pet.id && it.status != "PENDING" }.groupBy { it.scheduledAt.take(10) }
+        state.events.filter { it.petId == pet.id && !it.routineId.startsWith("health:") && it.status != "PENDING" }.groupBy { it.scheduledAt.take(10) }
     }
     if (state.failed) PetSecondaryButton("일정 다시 불러오기", retry)
     else if (!state.ready) CircularProgressIndicator()

@@ -37,6 +37,14 @@ internal fun validateHealthData(pets: List<PetEntity>, rows: List<HealthEntryEnt
         when (row.kind) {
             "GROWTH" -> validateGrowth(row)
             PREVENTION -> row.prevention()
+            MEDICINE -> {
+                require(row.photoFile == null)
+                row.prescription()
+            }
+            DOSE -> {
+                require(row.photoFile == null)
+                row.dose()
+            }
             SYMPTOM -> row.symptom()
             VISIT -> row.visit()
             else -> error("지원하지 않는 건강 기록입니다.")
@@ -90,6 +98,29 @@ internal class HealthRepository(
                 }
             }
         }
+        if (row.kind == MEDICINE || row.kind == DOSE || row.kind == VISIT) {
+            val existing = dao.forPet(pet.id).filterNot { it.id == row.id }
+            validateDoses(existing + writes)
+            if (row.kind == MEDICINE && original != null) {
+                val before = original.prescription()
+                val after = row.prescription()
+                require(original.title == row.title && original.date == row.date)
+                require(before.copy(stopped = after.stopped) == after && before.stopped.isEmpty())
+            }
+            if (row.kind == DOSE) {
+                require(original == null)
+                val dose = row.dose()
+                val plan = requireNotNull(dao.find(dose.planId))
+                val now = java.time.LocalDateTime.now()
+                require(java.time.LocalDateTime.parse(dose.slot) <= now)
+                require(dose.actual.isEmpty() || java.time.LocalDateTime.parse(dose.actual) <= now)
+                val routineId = plan.alarmPrefix() + dose.slot.takeLast(5)
+                val routine = db.routineDao()
+                require(routine.routines().any { it.petId == row.petId && it.id == routineId && it.isHealthAlarm() })
+                routine.putOccurrence(OccurrenceEntity(row.petId, routineId, dose.slot,
+                    if (dose.status == "실시") "DONE" else "SKIPPED", plan.title))
+            }
+        }
         change.legacyDate?.let { date ->
             // Only an explicit transfer may retire the old date. Completed care stays untouched.
             require(row.kind == PREVENTION && pet.nextVaccinationDate == date)
@@ -100,7 +131,7 @@ internal class HealthRepository(
         }
         for (entry in writes) {
             dao.put(entry)
-            if (entry.kind != "GROWTH") updateAlarms(entry, change.notify)
+            if (entry.kind in setOf(PREVENTION, VISIT, MEDICINE)) updateAlarms(entry, change.notify)
         }
     }
 

@@ -13,7 +13,7 @@ import com.haebi.petworld.ui.theme.PetSpacing
 import java.time.LocalDate
 
 internal enum class HealthTopic(val label: String) {
-    GROWTH("성장"), PREVENTION_BOOK("예방수첩"), CLINIC("증상·진료"),
+    GROWTH("성장"), PREVENTION_BOOK("예방수첩"), CLINIC("증상·진료"), MEDS("투약"),
 }
 
 @Composable

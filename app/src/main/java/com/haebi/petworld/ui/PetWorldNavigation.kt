@@ -89,6 +89,9 @@ import com.haebi.petworld.data.HealthState
 import com.haebi.petworld.data.isHealthAlarm
 import com.haebi.petworld.data.prevention
 import com.haebi.petworld.data.PREVENTION
+import com.haebi.petworld.data.MEDICINE
+import com.haebi.petworld.ui.screens.MedicationSection
+import com.haebi.petworld.ui.screens.MedicationToday
 import com.haebi.petworld.data.VISIT
 import com.haebi.petworld.data.visit
 import com.haebi.petworld.data.alarmPrefix
@@ -223,6 +226,7 @@ internal fun PetWorldApp(
             book.entries.firstOrNull { id.startsWith(it.alarmPrefix()) }?.let { entry ->
                 topic = when (entry.kind) {
                     VISIT -> HealthTopic.CLINIC
+                    MEDICINE -> HealthTopic.MEDS
                     else -> HealthTopic.PREVENTION_BOOK
                 }
                 healthTarget = null
@@ -766,6 +770,10 @@ internal fun PetWorldApp(
                                     recent = recent,
                                     schedule = {
                                         if (!allHome) {
+                                            MedicationToday(book.entries, now.atZone(zone).toLocalDateTime()) {
+                                                topic = HealthTopic.MEDS
+                                                tab = PrimaryTab.HEALTH
+                                            }
                                             val visits = book.entries.filter { it.kind == VISIT }
                                                 .map { it.visit().followUp to it.title }
                                                 .filter { it.first.isNotBlank() && it.first >= today.toString() }
@@ -839,6 +847,9 @@ internal fun PetWorldApp(
                                             }
                                             when (topic) {
                                                 HealthTopic.GROWTH -> Unit
+                                                HealthTopic.MEDS -> MedicationSection(
+                                                    retryRoutines,
+                                                    current, book, routines, now.atZone(zone).toLocalDateTime(), saveHealth)
                                                 HealthTopic.CLINIC -> ClinicalSection(
                                                     retryRoutines,
                                                     current, book, routines, records, today, photoStore, saveHealth,
