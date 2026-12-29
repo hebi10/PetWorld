@@ -145,8 +145,7 @@ class PetWorldQuickRecordCaptureTest {
         tap("무름")
         tap("기록 저장")
         seen("대변 1회 · 무름")
-        device.pressBack()
-        seen("기록 추가")
+        backToRecordList()
 
         tap("기록 추가")
         tap("배변", description = "배변 기록 추가")
@@ -172,8 +171,7 @@ class PetWorldQuickRecordCaptureTest {
         val urine = records.single { it.eliminationKind == "URINE" }
         assertNull(urine.stoolCondition)
         assertEquals(1, urine.eliminationCount)
-        device.pressBack()
-        seen("기록 추가")
+        backToRecordList()
     }
 
     private fun verifySavingOutsideThePreviousTypeFilter() {
@@ -187,7 +185,7 @@ class PetWorldQuickRecordCaptureTest {
         tap("기록 저장")
         seen("음수량")
         seen("미측정")
-        device.pressBack()
+        backToRecordList()
         seen("유형: 음수")
         seen("기록 1건")
     }
@@ -242,27 +240,59 @@ class PetWorldQuickRecordCaptureTest {
         preferences.setThemeMode(mode)
     }
 
-    private fun dismissSystemDialog() {
-        repeat(2) {
-            val wait = device.wait(Until.findObject(By.text("Wait")), 500)
-            if (wait != null && device.hasObject(By.textContains("Pixel Launcher"))) {
-                wait.click()
-                device.waitForIdle()
-            }
+    // The emulator may put a launcher ANR over PetWorld after a wait has started.
+    // Never dismiss a PetWorld error or an unrelated system dialog.
+    private fun dismissLauncherAnr(): Boolean {
+        if (!device.hasObject(By.pkg("android").textContains("Pixel Launcher isn't responding"))) return false
+        val close = device.findObject(By.pkg("android").res("android", "aerr_close"))
+            ?: device.findObject(By.pkg("android").text("Close app"))
+            ?: return false
+        return try {
+            close.click()
+            device.waitForIdle()
+            true
+        } catch (_: androidx.test.uiautomator.StaleObjectException) {
+            false
         }
     }
 
-    private fun seen(text: String) {
-        dismissSystemDialog()
-        checkNotNull(device.wait(Until.findObject(By.textContains(text)), 12_000)) {
-            "UI-05 화면 텍스트가 없습니다: $text"
+    private fun backToRecordList() {
+        dismissLauncherAnr()
+        device.pressBack()
+        var retried = false
+        repeat(12) {
+            val interrupted = dismissLauncherAnr()
+            if (device.wait(Until.findObject(By.text("기록 추가")), 1_000) != null) return
+            // Retry only when the launcher intercepted Back and the detail is still open.
+            if (interrupted && !retried && device.currentPackageName == context.packageName &&
+                device.hasObject(By.text("목록으로"))
+            ) {
+                retried = true
+                device.pressBack()
+            }
         }
+        failWithScreen("UI-05 상세에서 기록 목록으로 돌아오지 못했습니다.")
+    }
+
+    private fun failWithScreen(message: String): Nothing {
+        val folder = File(root, "diagnostics").apply { mkdirs() }
+        device.takeScreenshot(File(folder, "failure.png"))
+        device.dumpWindowHierarchy(File(folder, "failure.xml"))
+        error(message)
+    }
+
+    private fun seen(text: String) {
+        repeat(12) {
+            dismissLauncherAnr()
+            if (device.wait(Until.findObject(By.textContains(text)), 1_000) != null) return
+        }
+        failWithScreen("UI-05 화면 텍스트가 없습니다: $text")
     }
 
     private fun tap(text: String, description: String? = null) {
         val selector = description?.let { By.desc(it) } ?: By.text(text)
         repeat(5) {
-            dismissSystemDialog()
+            dismissLauncherAnr()
             val target = device.wait(Until.findObject(selector), 2_000)
             if (target != null) {
                 try {
@@ -274,15 +304,21 @@ class PetWorldQuickRecordCaptureTest {
                 }
             }
         }
-        error("UI-05 버튼 클릭 실패: $text")
+        failWithScreen("UI-05 버튼 클릭 실패: $text")
     }
 
     private fun capture(folder: File, name: String) {
         device.waitForIdle()
         Thread.sleep(400)
         val file = File(folder, "$name.png")
-        check(device.takeScreenshot(file) && file.length() > 10_000) {
-            "UI-05 화면 PNG 저장 실패: $name"
+        repeat(5) {
+            dismissLauncherAnr()
+            if (device.currentPackageName == context.packageName &&
+                device.takeScreenshot(file) && file.length() > 10_000 &&
+                !dismissLauncherAnr() && device.currentPackageName == context.packageName
+            ) return
+            device.waitForIdle()
         }
+        failWithScreen("UI-05 화면 PNG 저장 실패: $name")
     }
 }
