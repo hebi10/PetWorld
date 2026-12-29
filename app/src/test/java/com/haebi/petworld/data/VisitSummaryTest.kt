@@ -1,5 +1,6 @@
 package com.haebi.petworld.data
 
+import com.haebi.petworld.data.room.RoutineEntity
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,6 +15,36 @@ class VisitSummaryTest {
     private val date = LocalDate.parse("2026-01-31")
     private val created = date.atTime(21, 0)
     private val scope = ReportScope(date.minusDays(29), date, ReportPart.entries.toSet())
+    @Test fun allPetsIncludeUnconfirmedDosesAndSeparateVaccinesEvenWithoutAlerts() {
+        val first = Prevention("접종", "", "", "", "예정", "14:00").row("a", "접종 A", date.toString())
+        val second = first.copy(id = "second", title = "접종 B")
+        val rx = Prescription("메모", date.toString(), listOf("08:00", "22:00"), "", "")
+            .row("b", "처방", date.toString())
+        val a = HealthState("a", listOf(first, second), ready = true)
+        val b = HealthState("b", listOf(rx), ready = true)
+        val agenda = healthAgenda(listOf(a, b), created)
+        assertEquals(listOf("b", "a", "a", "b"), agenda.map { it.entry.petId })
+        assertEquals("미확인", agenda.first().label.substringAfterLast(" · "))
+        assertEquals(2, healthAgenda(listOf(a), created).size)
+        val done = doseRow(rx, "2026-01-31T08:00", "건너뜀", "", "", "")
+        assertEquals("22:00", healthAgenda(listOf(b.copy(entries = listOf(rx, done))), created)
+            .single().at.toLocalTime().toString())
+        assertTrue(healthAgenda(listOf(a.copy(entries = listOf(rx))), created).isEmpty())
+    }
+
+    @Test fun hospitalAppointmentsRequireExplicitInclusionAndBelongToThisPet() {
+        val row = RoutineEntity("r", pet.id, "예약 원본", "2026-02-01", "11:00", zoneId = "UTC")
+        val appointments = listOf(row, row.copy(petId = "b", title = "다른 동물"), row.copy(zoneId = null, title = "산책"))
+            .map { CareDue(it, "2026-02-01T11:00", date.plusDays(1).atTime(11, 0)
+                .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), null) }
+        fun report(parts: Set<ReportPart>) = visitSummary(pet, emptyList(), emptyList(),
+            scope.copy(parts = parts), created, appointments).lines.joinToString()
+        assertFalse(report(setOf(ReportPart.UPCOMING)).contains("예약 원본"))
+        val shown = report(setOf(ReportPart.BOOKINGS))
+        assertTrue(shown.contains("예약 원본"))
+        assertFalse(shown.contains("다른 동물") || shown.contains("산책"))
+    }
+
     private fun record(whenAt: LocalDate, amount: String, unit: WeightUnit) =
         CareDraft(petId = "a", type = CareType.WEIGHT,
             occurredAt = whenAt.atTime(12, 0).toInstant(ZoneOffset.UTC).toEpochMilli(),
