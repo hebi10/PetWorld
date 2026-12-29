@@ -16,9 +16,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,9 +33,9 @@ import com.haebi.petworld.reminders.rememberReminderPermission
 import com.haebi.petworld.ui.components.*
 import com.haebi.petworld.ui.icons.PetIcons
 import com.haebi.petworld.ui.theme.PetSpacing
-import kotlinx.coroutines.launch
 import java.time.*
 import java.util.UUID
+import kotlinx.coroutines.launch
 
 internal typealias ChangeRoutine = suspend (RoutineChange) -> Result<Unit>
 
@@ -43,6 +47,12 @@ internal fun repeatLabel(mask: Int) = when (mask) {
     0 -> "한 번"
     127 -> "매일"
     else -> days.filterIndexed { index, _ -> mask and (1 shl index) != 0 }.joinToString("·")
+}
+
+// A restored selection can outlive its proposals. Never silently save only a subset.
+internal fun RoutineState.selectedSuggestions(pet: PetProfile, keys: List<String>): List<Suggestion>? {
+    if (keys.isEmpty()) return emptyList()
+    return suggestions(pet).filter { it.key in keys }.takeIf { it.size == keys.size }
 }
 
 @Composable
@@ -129,7 +139,11 @@ internal fun RoutineScreen(
         error = null
     }
     BackHandler { goBack() }
-    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = PetSpacing.large)) {
+    Column(
+        Modifier.fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally)
+            .widthIn(max = PetSpacing.careFormMaxWidth).fillMaxWidth()
+            .imePadding().padding(horizontal = PetSpacing.large),
+    ) {
         val heading = when {
             choosePet -> "반려동물 선택"
             page == RoutinePage.MANAGE -> "일정과 알림"
@@ -142,7 +156,10 @@ internal fun RoutineScreen(
             Text(heading, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
             TextButton(enabled = !saving, onClick = goBack) { Text(if (page == initial) "닫기" else "뒤로") }
         }
-        if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
+        if (error != null) Text(
+            error.orEmpty(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+        )
         when {
             state.failed -> PetSecondaryButton("일정 다시 불러오기", onRetry)
             !state.ready -> CircularProgressIndicator()
@@ -157,8 +174,16 @@ internal fun RoutineScreen(
             else -> {
                 val rows = schedulesFor(pet, state.rows)
                 val editing = rows.find { it.id == editId }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(pet.identity(profiles), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget),
+                    horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(PetIcons.Profile, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        pet.identity(profiles), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
                     if (profiles.size > 1 && page == RoutinePage.MANAGE) {
                         TextButton(onClick = { choosePet = true }) { Text("변경") }
                     }
@@ -166,8 +191,16 @@ internal fun RoutineScreen(
                 when {
                     editor && editId != null && editing == null -> Text("일정이 변경되었어요. 다시 열어 주세요.")
                     editor -> key(id, editId) {
-                        val choices = state.suggestions(pet).filter { it.key in selected }
-                        RoutineEditor(pet, editing, page == RoutinePage.VISIT, choices, saving) { updates ->
+                        val choices = state.selectedSuggestions(pet, selected)
+                        if (choices == null) {
+                            if (saving) CircularProgressIndicator() else {
+                                Text("돌봄 제안이 바뀌었어요. 항목을 다시 선택해 주세요.")
+                                PetSecondaryButton("제안 다시 보기", {
+                                    selected = emptyList()
+                                    page = RoutinePage.SUGGEST
+                                }, Modifier.fillMaxWidth())
+                            }
+                        } else RoutineEditor(pet, editing, page == RoutinePage.VISIT, choices, saving) { updates ->
                             submit(RoutineChange.Save(updates)) {
                                 if (initial == RoutinePage.MANAGE) {
                                     page = RoutinePage.MANAGE
@@ -181,46 +214,56 @@ internal fun RoutineScreen(
                         val options = state.suggestions(pet)
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-                            Text(if (options.isEmpty()) "새로 제안할 항목이 없어요. 필요한 일정을 직접 만들 수 있어요."
-                                else "원하는 항목을 고르세요. 다음 단계에서 시간과 반복을 정해요.")
+                            Text(
+                                if (options.isEmpty()) "새로 제안할 항목이 없어요. 필요한 일정을 직접 만들 수 있어요."
+                                else "챙길 일을 고르면 다음 화면에서 시각과 반복을 정할 수 있어요. 알림은 선택 사항이에요.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                             options.forEach { item ->
-                                SuggestionRow(item, item.key in selected,
+                                SuggestionRow(item, item.key in selected, enabled = !saving,
                                     toggle = { selected = if (item.key in selected) selected - item.key else selected + item.key },
                                     hide = {
                                         submit(RoutineChange.Hide(id, item.key)) { selected = selected - item.key }
                                     })
                             }
-                            PetSecondaryButton("직접 추가", { edit() }, Modifier.fillMaxWidth())
+                            PetSecondaryButton("직접 추가", { edit() }, Modifier.fillMaxWidth(), !saving)
                             if (state.hidden.any { it.petId == id }) {
-                                TextButton(onClick = { submit(RoutineChange.Hide(id, null)) }) { Text("숨긴 제안 다시 보기") }
+                                TextButton(onClick = { submit(RoutineChange.Hide(id, null)) }, enabled = !saving) {
+                                    Text("숨긴 제안 다시 보기")
+                                }
                             }
                         }
                         if (selected.isNotEmpty()) PetPrimaryButton("${selected.size}개 일정 설정하기",
                             { editId = null; page = RoutinePage.EDIT }, Modifier.fillMaxWidth(), !saving)
-                        TextButton(onClick = goBack, modifier = Modifier.fillMaxWidth()) { Text("나중에 하기") }
+                        TextButton(onClick = goBack, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                            Text("나중에 하기")
+                        }
                     }
                     else -> key(id) {
                         val allowed = reminderAllowed()
                         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = PetSpacing.medium),
                             verticalArrangement = Arrangement.spacedBy(PetSpacing.medium)) {
                             PetPrimaryButton("돌봄 제안 보기", { page = RoutinePage.SUGGEST }, Modifier.fillMaxWidth())
-                            PetSecondaryButton("직접 추가", { edit() }, Modifier.fillMaxWidth())
-                            TextButton(onClick = { edit(visit = true) }) { Text("병원 일정 추가") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                                PetSecondaryButton("직접 추가", { edit() }, Modifier.weight(1f))
+                                PetSecondaryButton("병원 일정 추가", { edit(visit = true) }, Modifier.weight(1f))
+                            }
                             ReminderStatus(rows.any { it.notify && it.confirmed } && !allowed)
-                            if (rows.isEmpty()) Text("등록한 일정이 없어요.")
+                            if (rows.isEmpty()) Text(
+                                "등록한 일정이 없어요. 제안을 고르거나 직접 추가해 보세요.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             if (rows.any { it.notify && !it.confirmed }) {
                                 Text("복원하거나 보관을 해제한 일정은 다시 열어서 이 기기의 알림을 확인해 주세요.")
                             }
-                            rows.sortedWith(compareBy({ it.paused }, { it.time })).forEach { row ->
-                                HorizontalDivider()
-                                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { edit(row) }
-                                    .padding(vertical = PetSpacing.small), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(row.title, style = MaterialTheme.typography.titleMedium)
-                                        Text("${if (row.weekdays == 0) row.startDate else repeatLabel(row.weekdays)} · ${row.time}")
-                                        Text(row.alertLabel(allowed), style = MaterialTheme.typography.bodyMedium)
+                            if (rows.isNotEmpty()) {
+                                PetSurfaceCard(Modifier.fillMaxWidth()) {
+                                    rows.sortedWith(compareBy({ it.paused }, { it.time })).forEachIndexed { index, row ->
+                                        if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        RoutineSummaryRow(row, allowed) { edit(row) }
                                     }
-                                    Icon(PetIcons.Chevron, "일정 수정")
                                 }
                             }
                             Text("알림은 선택한 일정에만 보내요. 절전 모드나 기기 설정에 따라 늦어질 수 있어요.",
@@ -234,18 +277,48 @@ internal fun RoutineScreen(
 }
 
 @Composable
-private fun SuggestionRow(item: Suggestion, selected: Boolean, toggle: () -> Unit, hide: () -> Unit) {
+private fun RoutineSummaryRow(row: RoutineEntity, allowed: Boolean, onEdit: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget)
+            .clickable(role = Role.Button, onClickLabel = "일정 수정", onClick = onEdit)
+            .padding(vertical = PetSpacing.xSmall),
+        horizontalArrangement = Arrangement.spacedBy(PetSpacing.medium),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(row.title, style = MaterialTheme.typography.titleMedium)
+            val repeat = if (row.weekdays == 0) row.startDate else repeatLabel(row.weekdays)
+            Text("$repeat · ${row.time}", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                row.alertLabel(allowed), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Icon(PetIcons.Chevron, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SuggestionRow(
+    item: Suggestion, selected: Boolean, enabled: Boolean, toggle: () -> Unit, hide: () -> Unit,
+) {
     var expanded by rememberSaveable(item.key) { mutableStateOf(false) }
     val context = LocalContext.current
-    Column {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(selected, role = Role.Checkbox) { toggle() },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Checkbox(checked = selected, onCheckedChange = null)
+    PetSurfaceCard(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget)
+                .toggleable(selected, enabled = enabled, role = Role.Checkbox) { toggle() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PetSpacing.medium),
+        ) {
+            Checkbox(checked = selected, onCheckedChange = null, enabled = enabled)
             Text(item.title, style = MaterialTheme.typography.titleMedium)
         }
-        Row {
-            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "설명 접기" else "왜 필요한가요?") }
-            TextButton(onClick = hide) { Text("숨기기") }
+        FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(enabled = enabled, onClick = { expanded = !expanded }) {
+                Text(if (expanded) "설명 접기" else "왜 필요한가요?")
+            }
+            TextButton(enabled = enabled, onClick = hide) { Text("숨기기") }
         }
         if (expanded) {
             Text(item.reason)
@@ -256,7 +329,6 @@ private fun SuggestionRow(item: Suggestion, selected: Boolean, toggle: () -> Uni
             }
             if (error) Text("브라우저에서 열 수 없어요. ${item.reference}")
         }
-        HorizontalDivider()
     }
 }
 
@@ -289,46 +361,71 @@ private fun ColumnScope.RoutineEditor(
         } else {
             OutlinedTextField(title, { title = it.take(81) }, Modifier.fillMaxWidth(),
                 enabled = !saving && !vaccine, label = { Text("일정 이름") }, singleLine = true,
-                isError = title.trim().length > 80)
+                shape = MaterialTheme.shapes.medium, isError = title.trim().length > 80)
             if (title.trim().length > 80) Text("80자 이내로 입력해 주세요.")
         }
         if (vaccine) Text("접종일은 건강 탭에서 변경할 수 있어요.")
-        PetSecondaryButton("시작일   $date", {
+        val pickDate: () -> Unit = {
             val d = LocalDate.parse(date)
             DatePickerDialog(context, { _, year, month, day ->
                 date = LocalDate.of(year, month + 1, day).toString()
             }, d.year, d.monthValue - 1, d.dayOfMonth).show()
-        }, Modifier.fillMaxWidth(), !vaccine && !saving)
-        PetSecondaryButton("시각   $time", {
+        }
+        val pickTime: () -> Unit = {
             val t = LocalTime.parse(time)
             TimePickerDialog(context, { _, h, m -> time = LocalTime.of(h, m).toString() }, t.hour, t.minute, true).show()
-        }, Modifier.fillMaxWidth(), !saving)
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 328.dp && LocalDensity.current.fontScale < 1.3f) {
+                Row(horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                    PetSecondaryButton("시작일  $date", pickDate, Modifier.weight(1.4f), !vaccine && !saving)
+                    PetSecondaryButton("시각  $time", pickTime, Modifier.weight(1f), !saving)
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                    PetSecondaryButton("시작일  $date", pickDate, Modifier.fillMaxWidth(), !vaccine && !saving)
+                    PetSecondaryButton("시각  $time", pickTime, Modifier.fillMaxWidth(), !saving)
+                }
+            }
+        }
         if (fixed) Text("병원 일정은 $zone 기준으로 유지해요.") else {
             PetFormOptions("반복", listOf("한 번", "매일", "요일 선택"),
                 if (custom) "요일 선택" else repeatLabel(mask), { it }, !saving) {
-                custom = it == "요일 선택"
-                mask = if (it == "매일") 127 else 0
+                if (!custom || it != "요일 선택") {
+                    custom = it == "요일 선택"
+                    mask = if (it == "매일") 127 else 0
+                }
             }
             if (custom) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     days.forEachIndexed { index, label ->
                         val flag = 1 shl index
                         FilterChip(mask and flag != 0, { mask = mask xor flag }, { Text(label) },
-                            modifier = Modifier.heightIn(min = 48.dp))
+                            modifier = Modifier.heightIn(min = PetSpacing.minTouchTarget), enabled = !saving)
                     }
                 }
                 if (mask == 0) Text("반복할 요일을 골라 주세요.")
             }
         }
-        if (row != null) ToggleSetting("일정 일시 정지", paused) { paused = it }
-        if (row?.notify == true && !row.confirmed) Text("이 기기에서 알림을 받으려면 다시 선택해 주세요.")
-        ToggleSetting("이 일정 알림", notify, !paused && !saving) {
-            notify = it
-            if (it) request()
-        }
-        if (notify) {
-            ReminderStatus(!allowed || denied && !CareReminders.allowed(context))
-            Text("절전 모드나 기기 설정에 따라 알림이 늦어질 수 있어요.", style = MaterialTheme.typography.bodyMedium)
+        PetSurfaceCard(Modifier.fillMaxWidth()) {
+            if (row != null) {
+                ToggleSetting("일정 일시 정지", paused, enabled = !saving) { paused = it }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            if (row?.notify == true && !row.confirmed && !notify) {
+                Text("이 기기에서 알림을 받으려면 다시 선택해 주세요.", style = MaterialTheme.typography.bodyMedium)
+            }
+            ToggleSetting("이 일정 알림", notify, !paused && !saving) {
+                notify = it
+                if (it) request()
+            }
+            if (notify && !paused) {
+                ReminderStatus(!allowed || denied && !CareReminders.allowed(context))
+                Text(
+                    "절전 모드나 기기 설정에 따라 알림이 늦어질 수 있어요.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         if (LocalDateTime.parse("${date}T$time").atZone(ZoneId.of(zone)).toInstant() <= Instant.now()) {
             Text("이미 지난 시간에는 알림을 보내지 않아요.", style = MaterialTheme.typography.bodyMedium)
@@ -347,7 +444,8 @@ private fun ColumnScope.RoutineEditor(
 
 @Composable
 private fun ToggleSetting(title: String, value: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(value, enabled, Role.Switch, onValueChange = change),
+    Row(Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget)
+        .toggleable(value, enabled, Role.Switch, onValueChange = change),
         verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f))
         Switch(value, onCheckedChange = null, enabled = enabled)
