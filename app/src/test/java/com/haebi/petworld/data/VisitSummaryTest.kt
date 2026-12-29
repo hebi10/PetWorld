@@ -105,6 +105,48 @@ class VisitSummaryTest {
             picked.copy(parts = setOf(ReportPart.WEIGHT)), created) }.isFailure)
     }
 
+    @Test fun expiredPrescriptionsAndSameDayObservationsAreCountedInCorrectOrder() {
+        val rx = Prescription("메모", "2026-01-30", listOf("11:00", "22:00"), "", "")
+            .row("a", "종료한 처방", "2026-01-30")
+        val morning = Symptom("09:00", "", "", "").row("a", "아침", date.toString()).copy(id = "z")
+        val evening = Symptom("17:00", "", "", "").row("a", "저녁", date.toString()).copy(id = "a")
+        val summary = visitSummary(pet, emptyList(), listOf(rx, evening, morning), scope, created)
+        assertTrue(summary.cover.any { "현재 처방 0건 · 기간 내 미확인 2회" in it })
+        assertTrue(summary.cover.any { "저녁" in it })
+        assertFalse(summary.cover.any { "아침" in it })
+    }
+
+    @Test fun oldVisitTitlesStayPrivateAndAppointmentsDoNotPointBackInTime() {
+        val info = Visit("", "", "", "", "", "경과 관찰", "2026-02-02", "09:00",
+            emptyList(), emptyList(), "약물 반응")
+        val privateVisit = info.row("a", "이전 약 이름", "2025-12-31")
+        val before = Prevention("검진", "", "", "", "예정", "10:00").row("a", "오전 검진", date.toString())
+        val summary = visitSummary(pet, emptyList(), listOf(privateVisit, before), scope, created)
+        assertTrue(summary.cover.any { "2026-02-02 09:00 · 재진" in it })
+        assertFalse(summary.printable.any { "이전 약 이름" in it })
+        assertFalse(privateVisit in summary.sources)
+        val selected = visitSummary(pet, emptyList(), listOf(privateVisit), scope.copy(important = setOf(privateVisit.id)), created)
+        assertTrue(privateVisit in selected.sources)
+    }
+
+    @Test fun aReadingFollowsItsOwnDayWithoutImportingAnOlderVisit() {
+        val reading = LabReading("2026-01-23", "항목", "5.0", "U/L")
+        val info = Visit("이전 병원", "", "", "", "", "종료", "", "09:00",
+            emptyList(), emptyList(), "진료", readings = listOf(reading))
+        val row = info.row("a", "이전 방문", "2025-12-31")
+        val report = visitSummary(pet, emptyList(), listOf(row), scope, created)
+        assertTrue(report.lines.any { reading.label() in it })
+        assertFalse(report.printable.any { "이전 방문" in it || "이전 병원" in it })
+        assertTrue(report.sources.isEmpty())
+    }
+
+    @Test fun tomorrowMedicationIsShownWithoutTurningItIntoTodaysTask() {
+        val plan = Prescription("기록", "2026-02-03", listOf("08:00", "16:00"), "", "")
+            .row("a", "약", "2026-02-01")
+        val tasks = healthAgenda(listOf(HealthState("a", listOf(plan), ready = true)), created)
+        assertEquals("2026-02-01T08:00", tasks.single().at.toString())
+    }
+
     @Test fun periodInProgressHasPreviousPrescriptionButNotOtherSectionsOrFutureDoses() {
         val rx = Prescription("병원 지시 메모", "2026-02-05", listOf("07:00", "20:00"), "보호자", "")
             .row("a", "약 A", "2026-01-01")

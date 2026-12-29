@@ -48,6 +48,14 @@ internal fun healthAgenda(books: List<HealthState>, now: LocalDateTime): List<He
                     }
                 }
                 last?.let { result.add(HealthTask(row, LocalDateTime.parse(it), "지난 투약 · 미확인 ${prior}회")) }
+                val length = ChronoUnit.DAYS.between(first, java.time.LocalDate.parse(rx.end))
+                val tomorrow = maxOf(0L, ChronoUnit.DAYS.between(first, now.toLocalDate()) + 1)
+                for (day in tomorrow..length) {
+                    val date = first.plusDays(day)
+                    val time = rx.times.firstOrNull { doseKey(row.id, "${date}T$it") !in logged } ?: continue
+                    result.add(HealthTask(row, LocalDateTime.parse("${date}T$time"), "투약 · 예정"))
+                    break
+                }
             }
         }
     }

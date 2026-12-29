@@ -1,5 +1,6 @@
 package com.haebi.petworld.ui.screens
 
+import com.haebi.petworld.data.keepPendingConsent
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import android.app.DatePickerDialog
@@ -413,6 +414,7 @@ private fun ColumnScope.RoutineEditor(
     var custom by rememberSaveable { mutableStateOf(mask in 1..126) }
     var paused by rememberSaveable { mutableStateOf(row?.paused == true) }
     var notify by rememberSaveable { mutableStateOf(row?.notify == true && row.confirmed) }
+    var reminderEdited by rememberSaveable { mutableStateOf(false) }
     var denied by rememberSaveable { mutableStateOf(false) }
     val allowed = reminderAllowed()
     val request = rememberReminderPermission { denied = !it }
@@ -480,6 +482,7 @@ private fun ColumnScope.RoutineEditor(
                 Text("이 기기에서 알림을 받으려면 다시 선택해 주세요.", style = MaterialTheme.typography.bodyMedium)
             }
             ToggleSetting("이 일정 알림", notify, !paused && !saving) {
+                reminderEdited = true
                 notify = it
                 if (it) request()
             }
@@ -500,7 +503,7 @@ private fun ColumnScope.RoutineEditor(
             id = row?.id ?: UUID.randomUUID().toString(), petId = pet.id, title = name.trim(),
             startDate = date, time = time, weekdays = mask, zoneId = zone.takeIf { fixed },
             paused = paused, notify = notify, confirmed = notify && !paused, source = source,
-        )
+        ).keepPendingConsent(row, reminderEdited)
         onSave(if (choices.size > 1) choices.map { build(it.title, it.key) }
             else listOf(build(title, row?.source ?: choices.singleOrNull()?.key)))
     }, Modifier.fillMaxWidth().padding(vertical = PetSpacing.small), valid && !saving)

@@ -99,11 +99,15 @@ private fun PrescriptionDetails(
     var settings by rememberSaveable { mutableStateOf(false) }
     var stop by rememberSaveable { mutableStateOf(false) }
     var showPlan by rememberSaveable { mutableStateOf(false) }
+    var previewTime by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(requested, slot) {
         if (requested) {
             val match = history.find { it.slot == slot }
             if (match != null && match.state == "미확인") selected = match.slot
-            else showPlan = true
+            else {
+                previewTime = match?.slot
+                showPlan = true
+            }
             opened()
         }
     }
@@ -111,6 +115,7 @@ private fun PrescriptionDetails(
         onDismissRequest = { showPlan = false },
         title = { Text("${pet.name} · ${plan.title}") },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            previewTime?.let { Text("선택한 회차 · ${it.replace('T', ' ')}") }
             Text("${plan.date} ~ ${rx.end} · ${rx.times.joinToString()}")
             Text(rx.method)
             if (rx.stopped.isNotEmpty()) Text("처방 중단 · ${rx.stopped.replace('T', ' ')}")

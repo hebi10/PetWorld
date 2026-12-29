@@ -79,6 +79,13 @@ internal fun upcomingCare(
     return result.sortedWith(compareBy({ it.dueAt }, { it.routine.id }))
 }
 
+internal fun RoutineEntity.keepPendingConsent(previous: RoutineEntity?, edited: Boolean): RoutineEntity {
+    if (edited || notify || previous == null || !previous.notify || previous.confirmed || previous.paused) return this
+    if (id != previous.id || petId != previous.petId || source != previous.source ||
+        startDate != previous.startDate || time != previous.time || weekdays != previous.weekdays) return this
+    return copy(notify = true, confirmed = false)
+}
+
 internal fun RoutineEntity.checked(): RoutineEntity {
     require(id.isNotBlank() && id.length <= 200 && petId.isNotBlank())
     require(title.isNotBlank() && title.length <= 80 && title == title.trim()) { "일정 이름을 80자 이내로 입력해 주세요." }

@@ -15,6 +15,14 @@ import java.time.LocalDate
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class RoutineRepositoryTest {
+    @Test fun editingOnlyTheTitleKeepsRestoredConsentPending() {
+        val row = RoutineEntity("r", "p", "병원", "2026-12-30", "13:00", notify = true)
+        val draft = row.copy(title = "검진 예약", notify = false)
+        assertEquals(row.copy(title = draft.title), draft.keepPendingConsent(row, edited = false))
+        assertEquals(draft, draft.keepPendingConsent(row, edited = true))
+        assertFalse(draft.copy(time = "14:00").keepPendingConsent(row, edited = false).notify)
+    }
+
     @Test fun reviewRestoredAlarmsRequiresExplicitSelectionAndCurrentSnapshot() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(),
             PetWorldDatabase::class.java).build()
@@ -56,6 +64,11 @@ class RoutineRepositoryTest {
             assertEquals(updated, db.healthDao().find(child.id))
             assertTrue(runCatching { repo.save(HealthChange(updated.copy(id = "copy"), linkFrom = parent)) }.isFailure)
             assertEquals(2, db.healthDao().forPet(pet.id).size)
+            val edited = updated.prevention().copy(memo = "메모만 변경").row("p", "A", updated.date, updated)
+            repo.save(HealthChange(edited, updated))
+            assertEquals(rows, db.routineDao().routines())
+            repo.save(HealthChange(edited, edited, reminderEdited = true))
+            assertFalse(db.routineDao().routines().single().notify)
         } finally { db.close() }
     }
 

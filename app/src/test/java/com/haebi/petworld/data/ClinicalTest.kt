@@ -62,6 +62,8 @@ class ClinicalTest {
         assertEquals(listOf("접종", "진료", "처방 시작", "처방 중단"), events.map { it.label })
         assertEquals("2026-02-05", events.last().day.toString())
         assertEquals(2, events.count { it.entryId == rx.id })
+        val cancelled = rx.copy(date = "2026-02-08")
+        assertEquals(listOf("시작 전 취소"), healthMilestones("a", listOf(cancelled)).map { it.label })
     }
 
     @Test fun linksCannotCrossProfilesOrPointToTheFutureOrCycle() {

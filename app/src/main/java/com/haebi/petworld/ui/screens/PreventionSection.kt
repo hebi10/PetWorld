@@ -169,6 +169,7 @@ internal fun PreventionEditor(
     var nextDose by rememberSaveable { mutableStateOf("") }
     var time by rememberSaveable { mutableStateOf(start?.time ?: alarmTime ?: "09:00") }
     var notify by rememberSaveable { mutableStateOf(armed) }
+    var reminderEdited by rememberSaveable { mutableStateOf(false) }
     var image by rememberSaveable { mutableStateOf<String?>(null) }
     val done = status == "실시"
     val planned = status == "예정"
@@ -185,7 +186,7 @@ internal fun PreventionEditor(
         val followUp = if (addingNext) Prevention(type, nextDose.trim(), clinic.trim(), "", "예정", time, previousId = row.id)
             .row(pet.id, title, next) else null
         save(HealthChange(row, old, image,
-            notify && (planned || addingNext), followUp, legacy))
+            notify && (planned || addingNext), followUp, legacy, reminderEdited = reminderEdited))
     }) {
         if (legacy != null) Text("저장하면 기존 예정일을 이 수첩에서 관리합니다. 돌봄 완료 내역은 유지돼요.")
         PetFormOptions("유형", listOf("접종", "검진", "구충"), type, { it }) { type = it }
@@ -210,7 +211,10 @@ internal fun PreventionEditor(
         }
         if (planned || addingNext) {
             HealthTime("예정 시각", time) { time = it }
-            HealthReminder(notify) { notify = it }
+            HealthReminder(notify) {
+                if (notify != it) reminderEdited = true
+                notify = it
+            }
             if (day != originalDay && planned) Text("이전 일정의 알림은 새 날짜 설정으로 바뀝니다.")
             if ((if (addingNext) next else day) < today.toString()) Text("지난 일정은 알림을 보내지 않아요.")
         }

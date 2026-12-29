@@ -46,6 +46,14 @@ private fun String.concise(limit: Int = 50): String {
 
 private val reportStamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
+private data class Appointment(
+    val day: LocalDate, val time: LocalTime?, val title: String, val source: HealthEntryEntity? = null,
+) {
+    val label: String get() = (if (time == null) day.toString() else day.atTime(time).format(reportStamp)) + " · " + title
+    fun ahead(at: LocalDateTime) = day > at.toLocalDate() ||
+        (day == at.toLocalDate() && time != null && time >= at.toLocalTime().truncatedTo(ChronoUnit.MINUTES))
+}
+
 internal fun visitSummary(
     pet: PetProfile, records: List<CareEntity>, entries: List<HealthEntryEntity>,
     scope: ReportScope, created: LocalDateTime, bookings: List<CareDue> = emptyList(),
@@ -76,7 +84,8 @@ internal fun visitSummary(
     if (scope.parts.any { it in setOf(ReportPart.CLINIC, ReportPart.WEIGHT, ReportPart.DAILY) }) {
         cover.add("■ 선택 기간의 최근 변화")
         if (ReportPart.CLINIC in scope.parts) {
-            val last = range.lastOrNull { it.kind == SYMPTOM }
+            val last = range.filter { it.kind == SYMPTOM }
+                .maxWithOrNull(compareBy({ it.date }, { it.symptom().time }, { it.id }))
             cover.add(if (last == null) "관찰한 증상 기록 없음" else "증상  ${last.date} · ${last.title.concise(36)}")
             range.lastOrNull { it.kind == VISIT }?.let {
                 cover.add("최근 진료  ${it.date} · ${it.title.concise(32)} · ${it.visit().status}")
@@ -131,6 +140,9 @@ internal fun visitSummary(
     }
     if (ReportPart.CLINIC in scope.parts) {
         val rows = range.filter { it.kind == SYMPTOM || it.kind == VISIT }
+        val independentReadings = own.filter { it.kind == VISIT && !scope.includes(it.date) }
+            .filter { it.visit().category !in setOf("알레르기", "약물 반응") || it.id in scope.important }
+            .flatMap { it.visit().readings }.filter { scope.includes(it.date) }.sortedBy { it.date }
         if (scope.purpose.isNotBlank()) lines.add("방문 이유  ${scope.purpose}")
         if (important.isNotEmpty()) {
             used.addAll(important)
@@ -140,6 +152,7 @@ internal fun visitSummary(
                 lines.add("${item.date} · ${entry.category} · ${item.title}")
                 listOf(entry.subject, entry.reason, entry.assessment, entry.tests).filter { it.isNotBlank() }
                     .forEach { lines.add("기록  $it") }
+                entry.readings.filterNot { scope.includes(it.date) }.forEach { lines.add("검사  " + it.label()) }
                 if (ReportPart.MEDS in scope.parts && entry.prescription.isNotBlank()) {
                     lines.add("처방  ${entry.prescription}")
                 }
@@ -163,7 +176,7 @@ internal fun visitSummary(
                     if (prescription.isNotBlank() && ReportPart.MEDS in scope.parts) add("처방  $prescription")
                 }
             }
-        })
+        } + independentReadings.map { "기간 내 검사  " + it.label() })
     }
     if (ReportPart.MEDS in scope.parts) {
         val meds = mutableListOf<String>()
@@ -179,15 +192,19 @@ internal fun visitSummary(
                 rx.end < scope.to.toString() -> "종료"
                 else -> "기간 내 처방"
             }
+            val missed = history.count { it.state == "미확인" }
+            unconfirmed += missed
             if (status == "기간 내 처방") {
-                val missed = history.count { it.state == "미확인" }
-                unconfirmed += missed
                 active.add("${plan.title.concise(30)} · 미확인 ${missed}회")
             }
             meds.add("$status · 실시 ${history.count { it.state == "실시" }}회 · 건너뜀 ${history.count { it.state == "건너뜀" }}회 · 미확인 ${history.count { it.state == "미확인" }}회")
             history.forEach {
                 val actual = it.record?.actual.orEmpty()
-                val time = if (actual.isNotEmpty() && scope.includes(actual.take(10))) " · 실제 " + actual.replace('T', ' ') else ""
+                val time = when {
+                    actual.isEmpty() -> ""
+                    scope.includes(actual.take(10)) -> " · 실제 " + actual.replace('T', ' ')
+                    else -> " · 예정일 기준 집계, 실제일은 기간 밖"
+                }
                 meds.add("${it.slot.replace('T', ' ')} 예정 · ${it.state}$time")
             }
         }
@@ -199,42 +216,49 @@ internal fun visitSummary(
     }
     if (ReportPart.UPCOMING in scope.parts || ReportPart.BOOKINGS in scope.parts) {
         val today = created.toLocalDate().toString()
-        val future = mutableListOf<Pair<String, HealthEntryEntity?>>()
+        val appointments = mutableListOf<Appointment>()
         if (ReportPart.BOOKINGS in scope.parts) {
             val zone = ZoneId.systemDefault()
             bookings.filter {
                 it.routine.petId == pet.id && it.routine.zoneId != null && !it.routine.isHealthAlarm() &&
                     it.routine.source != "vaccine" && !it.routine.paused
             }.forEach { booking ->
-                val time = Instant.ofEpochMilli(booking.dueAt).atZone(zone).toLocalDateTime()
-                if (time.toLocalDate() >= created.toLocalDate()) {
-                    future.add("${time.format(reportStamp)} · 병원 예약 · ${booking.routine.title}" to null)
+                val at = Instant.ofEpochMilli(booking.dueAt).atZone(zone)
+                if (at.toLocalDate() >= created.toLocalDate()) {
+                    appointments.add(Appointment(at.toLocalDate(), at.toLocalTime(), "병원 예약 · ${booking.routine.title}"))
                 }
             }
         }
-        if (ReportPart.UPCOMING in scope.parts) for (row in own) {
-            val appointment = when {
+        if (ReportPart.UPCOMING in scope.parts) {
+            for (row in own) when {
                 row.kind == VISIT && ReportPart.CLINIC in scope.parts -> row.visit().run {
-                    if (followUp >= today) "$followUp $time · 재진 · ${row.title}" else null
+                    if (followUp >= today) {
+                        val include = scope.includes(row.date) || row.id in scope.important
+                        appointments.add(Appointment(LocalDate.parse(followUp), LocalTime.parse(time),
+                            if (include) "재진 · ${row.title}" else "재진", row.takeIf { include }))
+                    }
                 }
                 row.kind == PREVENTION && ReportPart.PREVENT in scope.parts -> row.prevention().run {
-                    if (row.date >= today && status == "예정") "${row.date} $time · $category · ${row.title}" else null
+                    if (row.date >= today && status == "예정") {
+                        appointments.add(Appointment(LocalDate.parse(row.date), LocalTime.parse(time),
+                            "$category · ${row.title}", row))
+                    }
                 }
-                else -> null
             }
-            if (appointment != null) future.add(appointment to row)
-        }
-        if (ReportPart.UPCOMING in scope.parts && ReportPart.PREVENT in scope.parts) {
-            pet.adoptionChecklist.nextVaccinationDate?.takeIf { it.toString() >= today }?.let {
-                future.add("$it · 접종 예정 (종류 미상)" to null)
+            if (ReportPart.PREVENT in scope.parts) {
+                pet.adoptionChecklist.nextVaccinationDate?.takeIf { it.toString() >= today }?.let {
+                    appointments.add(Appointment(it, null, "접종 예정 (종류 미상)"))
+                }
             }
         }
-        val displayed = future.sortedBy { it.first }.take(10)
+        val order = compareBy<Appointment>({ it.day }, { it.time }, { it.title })
+        val (next, earlier) = appointments.sortedWith(order).partition { it.ahead(created) }
+        val displayed = (next + earlier).take(10).sortedWith(order)
         cover.add("■ 다음 예약")
-        cover.add(displayed.firstOrNull()?.first?.concise(65) ?: "선택한 항목에 예정된 일정 없음")
-        displayed.mapNotNullTo(used) { it.second }
+        cover.add(next.firstOrNull()?.label?.concise(65) ?: "선택한 항목에 남은 예약 시각 없음")
+        displayed.mapNotNullTo(used) { it.source }
         section(if (ReportPart.UPCOMING in scope.parts) ReportPart.UPCOMING else ReportPart.BOOKINGS,
-            displayed.map { it.first })
+            displayed.map { it.label })
     }
     if (ReportPart.DAILY in scope.parts) {
         val daily = care.filter { it.type != CareType.WEIGHT.name }
