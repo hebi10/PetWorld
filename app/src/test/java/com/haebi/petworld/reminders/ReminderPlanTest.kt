@@ -144,6 +144,25 @@ class ReminderPlanTest {
         assertEquals(1, plan(dueAt, listOf(future), armed = current.arm, alarm = true).deliver.size)
     }
 
+    @Test fun completedPrescriptionDoesNotScheduleCalendarRefresh() {
+        val prescription = task.copy(id = "health:medicine:09:00", weekdays = 127, source = "health@2026-12-21")
+        val done = existing.copy(routineId = prescription.id, status = "DONE")
+        assertNull(plan(due, listOf(prescription), marks = listOf(done)).nextAt)
+        val afterEnd = plan(due.plusSeconds(86400), listOf(prescription), marks = listOf(done), alarm = true)
+        assertNull(afterEnd.nextAt)
+        assertTrue(afterEnd.arm.isEmpty())
+    }
+
+    @Test fun delayedFinalDoseMayArriveAfterMidnightWithoutSchedulingAnotherAlarm() {
+        val prescription = task.copy(id = "health:medicine:23:58", time = "23:58",
+            weekdays = 127, source = "health@2026-12-21")
+        val before = plan(schedules = listOf(prescription))
+        val after = plan(Instant.parse("2026-12-21T15:10:00Z"), listOf(prescription),
+            armed = before.arm, alarm = true)
+        assertEquals("2026-12-21T23:58", after.deliver.single().scheduledAt)
+        assertNull(after.nextAt)
+    }
+
     @Test fun skippingVisibleWeeksCannotDisableFutureWeeklyNotifications() {
         val weekly = task.copy(weekdays = 1)
         val skipped = listOf(

@@ -22,9 +22,23 @@ internal data class CareDue(
     val occurrence: OccurrenceEntity?,
 )
 
+private const val CARE_WINDOW_DAYS = 10L
+
+private fun RoutineEntity.healthEndDate(): String? =
+    source?.takeIf { isHealthAlarm() && it.startsWith("health@") }?.substringAfter('@')
+
+private fun RoutineEntity.firstDateInWindow(today: LocalDate): LocalDate =
+    maxOf(LocalDate.parse(startDate), today.minusDays(2))
+
+internal fun RoutineEntity.hasDatesBeyondWindow(now: Instant, zone: ZoneId): Boolean {
+    val end = healthEndDate() ?: return true
+    val localZone = zoneId?.let(ZoneId::of) ?: zone
+    val first = firstDateInWindow(now.atZone(localZone).toLocalDate())
+    return LocalDate.parse(end) > first.plusDays(CARE_WINDOW_DAYS)
+}
+
 private fun RoutineEntity.matches(date: LocalDate): Boolean {
-    if (isHealthAlarm() && source?.startsWith("health@") == true &&
-        date.toString() > source.substringAfter('@')) return false
+    if (healthEndDate()?.let { date.toString() > it } == true) return false
     val start = LocalDate.parse(startDate)
     return if (weekdays == 0) date == start
         else date >= start && weekdays and (1 shl (date.dayOfWeek.value - 1)) != 0
@@ -46,9 +60,9 @@ internal fun upcomingCare(
             if (routine.paused) continue
             val localZone = routine.zoneId?.let(ZoneId::of) ?: zone
             val here = now.atZone(localZone).toLocalDate()
-            val first = maxOf(LocalDate.parse(routine.startDate), here.minusDays(2))
+            val first = routine.firstDateInWindow(here)
             val rows = events[pet.id to routine.id].orEmpty().associateBy { it.scheduledAt }
-            val dates = (0L..10L).mapTo(linkedSetOf()) { first.plusDays(it) }
+            val dates = (0L..CARE_WINDOW_DAYS).mapTo(linkedSetOf()) { first.plusDays(it) }
             rows.values.filter { it.status == "PENDING" && (it.snoozeUntil ?: 0L) >= earliest }
                 .mapTo(dates) { LocalDateTime.parse(it.scheduledAt).toLocalDate() }
             for (date in dates) {
@@ -72,8 +86,8 @@ internal fun RoutineEntity.checked(): RoutineEntity {
     require(time.length == 5 && LocalTime.parse(time).toString() == time)
     require(weekdays in 0..127)
     require(zoneId == null || (ZoneId.of(zoneId).id == zoneId && weekdays == 0))
-    if (isHealthAlarm() && source?.startsWith("health@") == true) {
-        require(weekdays == 127 && LocalDate.parse(source.substringAfter('@')) >= LocalDate.parse(startDate))
+    healthEndDate()?.let { end ->
+        require(weekdays == 127 && LocalDate.parse(end) >= LocalDate.parse(startDate))
     }
     require(!confirmed || notify)
     require(source == null || (source.isNotBlank() && source.length <= 120))

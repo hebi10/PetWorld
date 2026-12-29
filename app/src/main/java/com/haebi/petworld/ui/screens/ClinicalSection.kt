@@ -114,7 +114,7 @@ private fun SymptomEditor(
     var note by rememberSaveable { mutableStateOf(previous?.note.orEmpty()) }
     var duration by rememberSaveable { mutableStateOf(previous?.duration.orEmpty()) }
     var frequency by rememberSaveable { mutableStateOf(previous?.frequency.orEmpty()) }
-    var photo by remember { mutableStateOf<String?>(null) }
+    var photo by rememberSaveable { mutableStateOf<String?>(null) }
     HealthDialog("${pet.name}의 증상", close, onSave = {
         if (title.isBlank()) throw HealthInputError("관찰한 변화를 입력해 주세요.")
         if (LocalDate.parse(date).atTime(LocalTime.parse(clock)) > java.time.LocalDateTime.now()) {
