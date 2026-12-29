@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -34,15 +35,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import com.haebi.petworld.data.AdoptionChecklist
 import com.haebi.petworld.data.validationError
 import com.haebi.petworld.ui.components.PetSecondaryButton
+import com.haebi.petworld.ui.components.PetSettingsAction
 import com.haebi.petworld.ui.components.PetSurfaceCard
 import com.haebi.petworld.ui.theme.PetSpacing
 import kotlinx.coroutines.CancellationException
@@ -118,18 +122,27 @@ fun PetAdoptionChecklistCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val dateLabel = vaccinationDate?.let { "다음 접종일 ${it.format(checklistDateFormat)}" }
+                    ?: "다음 접종일 등록"
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-                    if (!savedChecklist.vaccinationHistoryChecked || vaccinationDate == null) {
-                        TextButton(onClick = { openDialog(ChecklistDialog.VaccinationHelp) }) {
-                            Text("병원에 확인")
+                    if (showAdoptionTasks) {
+                        if (!savedChecklist.vaccinationHistoryChecked || vaccinationDate == null) {
+                            TextButton(onClick = { openDialog(ChecklistDialog.VaccinationHelp) }) {
+                                Text("병원에 확인")
+                            }
                         }
+                        PetSecondaryButton(
+                            label = dateLabel,
+                            onClick = { openDialog(ChecklistDialog.VaccinationDate) },
+                            enabled = !saving,
+                        )
+                    } else {
+                        PetSettingsAction(
+                            label = dateLabel,
+                            onClick = { openDialog(ChecklistDialog.VaccinationDate) },
+                            enabled = !saving,
+                        )
                     }
-                    PetSecondaryButton(
-                        label = vaccinationDate?.let { "다음 접종일 ${it.format(checklistDateFormat)}" }
-                            ?: "다음 접종일 등록",
-                        onClick = { openDialog(ChecklistDialog.VaccinationDate) },
-                        enabled = !saving,
-                    )
                     if (vaccinationDate != null) {
                         TextButton(
                             onClick = { save(savedChecklist.copy(nextVaccinationDate = null)) },
@@ -152,18 +165,29 @@ fun PetAdoptionChecklistCard(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-                PetSecondaryButton(
-                    label = if (clinicPhone.isBlank()) "병원 연락처 저장" else "병원 연락처 수정",
+            val contactLabel = if (clinicPhone.isBlank()) "병원 연락처 저장" else "병원 연락처 수정"
+            if (showAdoptionTasks) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                    PetSecondaryButton(
+                        label = contactLabel,
+                        onClick = { openDialog(ChecklistDialog.Clinic) },
+                        enabled = !saving,
+                    )
+                    TextButton(onClick = { openDialog(ChecklistDialog.Emergency) }) {
+                        Text("응급 진료 안내")
+                    }
+                }
+            } else {
+                PetSettingsAction(
+                    label = contactLabel,
                     onClick = { openDialog(ChecklistDialog.Clinic) },
                     enabled = !saving,
                 )
-                TextButton(onClick = { openDialog(ChecklistDialog.Emergency) }) {
-                    Text("응급 진료 안내")
-                }
-            }
-            if (!showAdoptionTasks && clinicPhone.isNotBlank()) {
-                ClinicDialAction(clinicPhone)
+                if (clinicPhone.isNotBlank()) ClinicDialAction(clinicPhone)
+                ClinicGuidanceActions(
+                    onVaccinationHelp = { openDialog(ChecklistDialog.VaccinationHelp) },
+                    onEmergency = { openDialog(ChecklistDialog.Emergency) },
+                )
             }
             if (dialog != ChecklistDialog.Clinic) {
                 if (saving) Text("저장 중…", style = MaterialTheme.typography.bodyMedium)
@@ -194,6 +218,23 @@ fun PetAdoptionChecklistCard(
                 onDismiss = { dialog = null },
             )
             null -> Unit
+        }
+    }
+}
+
+@Composable
+private fun ClinicGuidanceActions(onVaccinationHelp: () -> Unit, onEmergency: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 288.dp || LocalDensity.current.fontScale >= 1.3f) {
+            Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                PetSecondaryButton("병원에 확인", onVaccinationHelp, Modifier.fillMaxWidth())
+                PetSecondaryButton("응급 진료 안내", onEmergency, Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                PetSecondaryButton("병원에 확인", onVaccinationHelp, Modifier.weight(1f))
+                PetSecondaryButton("응급 진료 안내", onEmergency, Modifier.weight(1f))
+            }
         }
     }
 }
