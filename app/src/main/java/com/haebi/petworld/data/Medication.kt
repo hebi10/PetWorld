@@ -98,7 +98,9 @@ internal fun HealthEntryEntity.correcting(original: HealthEntryEntity, reason: S
     val current = dose()
     require(old.planId == current.planId && old.slot == current.slot && old != current)
     val previous = JSONObject(original.detail)
-    val log = previous.remove("corrections") as? JSONArray ?: JSONArray()
+    original.corrections()
+    val log = if (previous.has("corrections")) previous.getJSONArray("corrections") else JSONArray()
+    previous.remove("corrections")
     log.put(JSONObject().apply {
         put("before", previous)
         put("reason", reason.trim())

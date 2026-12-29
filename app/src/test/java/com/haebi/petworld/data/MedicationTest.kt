@@ -36,6 +36,10 @@ class MedicationTest {
         val damaged = entry.copy(detail = org.json.JSONObject(entry.detail)
             .put("corrections", org.json.JSONArray().put(org.json.JSONObject())).toString())
         assertTrue(runCatching { validateDoses(listOf(plan, damaged)) }.isFailure)
+        val changed = doseRow(plan, plan.slots().first(), "실시", plan.slots().first(), "보호자", "")
+        val broken = damaged.copy(detail = org.json.JSONObject(entry.detail).put("corrections", "손상").toString())
+        assertTrue(runCatching { changed.correcting(damaged, "변경") }.isFailure)
+        assertTrue(runCatching { changed.correcting(broken, "변경") }.isFailure)
     }
 
     @Test fun correctionsReplaceTheSameSlotAndRetainEarlierValuesAndReasons() {
