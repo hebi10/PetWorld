@@ -66,11 +66,12 @@ for mode in light dark; do
   done
 done
 
-run_instrumentation "backup-restore" "${PACKAGE}.BackupRestoreDeviceTest" 3 || status=1
+backup_restore_tests=5
+run_instrumentation "backup-restore" "${PACKAGE}.BackupRestoreDeviceTest" "$backup_restore_tests" || status=1
 adb logcat -d -t 2000 > "$OUTPUT/logcat.txt" || true
 
 if [ "$status" -eq 0 ]; then
-  echo "PASS: API $API_LEVEL, 2 themes, record filtering and 3 encrypted backup tests"
+  echo "PASS: API $API_LEVEL, 2 themes, record filtering and ${backup_restore_tests} backup/PDF tests"
 else
   echo "FAIL: API $API_LEVEL, check uploaded logs, diagnostics and PNGs"
 fi
