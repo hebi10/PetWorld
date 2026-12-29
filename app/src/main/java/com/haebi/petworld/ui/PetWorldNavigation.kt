@@ -919,6 +919,10 @@ internal fun PetWorldApp(
                             }
                             PrimaryTab.INSIGHTS -> CareStatisticsScreen(
                                 petName = current.name,
+                                petId = current.id,
+                                health = book.entries.takeIf { book.ready && !book.failed },
+                                onOpenHealth = { openHealth(current.id, it) },
+                                onRetryHealth = { healthRetry++ },
                                 records = records,
                                 period = statisticsRange,
                                 today = today,

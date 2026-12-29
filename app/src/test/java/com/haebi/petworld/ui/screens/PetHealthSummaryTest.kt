@@ -103,6 +103,16 @@ class PetHealthSummaryTest {
         assertNull(weightTrendData(listOf(first)).changeGrams)
     }
 
+    @Test fun mixedKilogramsAndGramsUseGramsForTheChange() {
+        val grams = record("first", CareType.WEIGHT, "0.9", now - 172_800_000L)
+            .copy(weightInputUnit = WeightUnit.G.name)
+        val kg = record("last", CareType.WEIGHT, "1.1", now)
+        assertEquals("+200g", trendChangeText(weightTrendData(listOf(grams, kg))))
+        val dates = CareRange.ALL.dates(listOf(grams, kg), LocalDate.now())!!
+        assertEquals(listOf(false, false),
+            weightChartPoints(weightTrendData(listOf(grams, kg)), dates).map { it.joinsPrevious })
+    }
+
     @Test fun healthBookOneOffsAreAppointmentsButMedicationIsSeparate() {
         val today = LocalDate.of(2026, 12, 21)
         val at = today.atTime(10, 0)

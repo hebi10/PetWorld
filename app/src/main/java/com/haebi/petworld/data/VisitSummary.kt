@@ -74,6 +74,13 @@ internal fun visitSummary(
     if (ReportPart.CLINIC in scope.parts) {
         val rows = range.filter { it.kind == SYMPTOM || it.kind == VISIT }
         used.addAll(rows)
+        val standaloneReadings = own.asSequence()
+            .filter { it.kind == VISIT && !scope.includes(it.date) }
+            .flatMap { it.visit().readings.asSequence() }
+            .filter { scope.includes(it.date) }
+            .sortedBy { it.date }
+            .map { "검사  " + it.label() }
+            .toList()
         section(ReportPart.CLINIC, rows.flatMap { row ->
             if (row.kind == SYMPTOM) {
                 val item = row.symptom()
@@ -85,11 +92,13 @@ internal fun visitSummary(
                     if (clinic.isNotBlank()) add("병원  $clinic")
                     if (reason.isNotBlank()) add("방문 이유  $reason")
                     if (assessment.isNotBlank()) add("병원 설명  $assessment")
+                    if (subject.isNotBlank()) add("관리 주제  $subject")
                     if (tests.isNotBlank()) add("검사 결과  $tests")
+                    readings.filter { scope.includes(it.date) }.forEach { add("검사  " + it.label()) }
                     if (prescription.isNotBlank() && ReportPart.MEDS in scope.parts) add("처방  $prescription")
                 }
             }
-        })
+        } + standaloneReadings)
     }
     if (ReportPart.MEDS in scope.parts) {
         val meds = mutableListOf<String>()

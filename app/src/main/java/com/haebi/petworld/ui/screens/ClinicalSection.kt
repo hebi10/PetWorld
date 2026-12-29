@@ -67,7 +67,9 @@ internal fun ClinicalSection(
                 if (visit.clinic.isNotEmpty()) Text(visit.clinic)
                 if (visit.reason.isNotEmpty()) Text("방문 이유  ${visit.reason}")
                 if (visit.assessment.isNotEmpty()) Text("병원 설명  ${visit.assessment}")
+                if (visit.subject.isNotEmpty()) Text("관리 주제  ${visit.subject}")
                 if (visit.tests.isNotEmpty()) Text("검사 결과  ${visit.tests}")
+                visit.readings.forEach { Text(it.label()) }
                 if (visit.prescription.isNotEmpty()) Text("처방  ${visit.prescription}")
                 if (visit.followUp.isNotEmpty()) {
                     val reminder = routines.healthReminder { it.id.startsWith(row.alarmPrefix()) }

@@ -38,12 +38,36 @@ internal fun symptomDays(
     .sortedWith(compareByDescending<HealthEntryEntity> { it.date }.thenByDescending { it.symptom().time })
     .groupBy { it.date }
 
+internal data class LabReading(val date: String, val name: String, val value: String, val unit: String) {
+    init {
+        require(LocalDate.parse(date).year in 1900..9999)
+        require(name.isNotBlank() && name.length <= 48 && name == name.trim())
+        require(unit.isNotBlank() && unit.length <= 24 && unit == unit.trim())
+        require(value.length <= 24 && Regex("[+-]?[0-9]+([.][0-9]+)?").matches(value))
+    }
+
+    fun label() = "$date · $name  $value $unit"
+    fun json() = JSONObject().put("date", date).put("name", name).put("value", value).put("unit", unit)
+}
+
+internal fun subjectHistory(selected: HealthEntryEntity, rows: List<HealthEntryEntity>): List<HealthEntryEntity> {
+    val subject = selected.visit().subject
+    if (subject.isBlank()) return listOf(selected)
+    return rows.filter { it.kind == VISIT && it.petId == selected.petId && it.visit().subject == subject }
+        .sortedByDescending { it.date }
+}
+
+internal fun labSeries(visits: List<HealthEntryEntity>): Map<Pair<String, String>, List<LabReading>> =
+    visits.flatMap { it.visit().readings }.sortedBy { it.date }.groupBy { it.name to it.unit }
+
 internal data class Visit(
     val clinic: String, val reason: String, val assessment: String, val tests: String,
     val prescription: String, val status: String, val followUp: String, val time: String,
     val links: List<String>, val careIds: List<String>, val category: String,
+    val subject: String = "", val readings: List<LabReading> = emptyList(),
 ) {
     init {
+        require(subject.length <= 60 && subject == subject.trim() && readings.size <= 30)
         require(clinic.length <= 80 && listOf(reason, assessment, tests, prescription).all { it.length <= 1000 })
         require(status in setOf("진행 중", "경과 관찰", "종료"))
         require(category in setOf("진료", "검진", "수술", "알레르기", "약물 반응"))
@@ -67,16 +91,27 @@ internal data class Visit(
                 put("links", JSONArray(links))
                 put("careIds", JSONArray(careIds))
                 put("category", category)
+                if (subject.isNotEmpty()) put("subject", subject)
+                if (readings.isNotEmpty()) put("readings", JSONArray(readings.map { it.json() }))
             }.toString(), old?.photoFile)
 }
 
 private fun JSONArray.ids(): List<String> = List(length()) { getString(it) }
 
 internal fun HealthEntryEntity.visit() = JSONObject(detail).run {
+    val labs = if (!has("readings")) emptyList() else getJSONArray("readings").let { list ->
+        require(list.length() <= 30)
+        List(list.length()) { index ->
+            val item = list.getJSONObject(index)
+            LabReading(item.get("date") as String, item.get("name") as String,
+                item.get("value") as String, item.get("unit") as String)
+        }
+    }
     Visit(getString("clinic"), getString("reason"), getString("assessment"),
         getString("tests"), getString("prescription"), getString("status"),
         getString("followUp"), getString("time"), getJSONArray("links").ids(),
-        getJSONArray("careIds").ids(), getString("category"))
+        getJSONArray("careIds").ids(), getString("category"),
+        if (has("subject")) get("subject") as String else "", labs)
 }
 
 // Validate both directions on edits, including a corrected observation date.

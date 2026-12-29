@@ -1,5 +1,6 @@
 package com.haebi.petworld.ui.screens
 
+import com.haebi.petworld.data.LabReading
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -91,6 +92,14 @@ internal fun VisitEditor(
         var clinic by rememberSaveable { mutableStateOf(start?.clinic.orEmpty()) }
         var reason by rememberSaveable { mutableStateOf(start?.reason.orEmpty()) }
         var assessment by rememberSaveable { mutableStateOf(start?.assessment.orEmpty()) }
+        var subject by rememberSaveable { mutableStateOf(start?.subject.orEmpty()) }
+        val subjects = remember(entries, pet.id) {
+            entries.filter { it.petId == pet.id && it.kind == VISIT }.map { it.visit().subject }
+                .filter { it.isNotBlank() }.distinct()
+        }
+        var readings by rememberSaveable {
+            mutableStateOf(ArrayList(start?.readings.orEmpty().flatMap { listOf(it.date, it.name, it.value, it.unit) }))
+        }
         var tests by rememberSaveable { mutableStateOf(start?.tests.orEmpty()) }
         var prescription by rememberSaveable { mutableStateOf(start?.prescription.orEmpty()) }
         var status by rememberSaveable { mutableStateOf(start?.status ?: "진행 중") }
@@ -119,11 +128,16 @@ internal fun VisitEditor(
             if (followUp.isNotEmpty() && followUp <= date) {
                 throw HealthInputError("재진 예정일은 방문일 다음 날부터 선택해 주세요.")
             }
+            val results = readings.chunked(4).mapIndexed { index, fields ->
+                if (fields[0] > today.toString()) throw HealthInputError("검사일은 오늘까지 선택해 주세요.")
+                runCatching { LabReading(fields[0], fields[1].trim(), fields[2].trim(), fields[3].trim()) }
+                    .getOrElse { throw HealthInputError("검사 ${index + 1}의 항목·숫자·단위를 확인해 주세요. 문자 결과는 원문에 남겨 주세요.") }
+            }
             val visit = Visit(
                 clinic = clinic.trim(), reason = reason.trim(), assessment = assessment.trim(),
                 tests = tests.trim(), prescription = prescription.trim(), status = status,
                 followUp = followUp, time = time, links = links.toList(), careIds = careIds.toList(),
-                category = category,
+                category = category, subject = subject.trim(), readings = results,
             )
             val row = visit.row(pet.id, title.trim(), date, original)
             save(HealthChange(row, original, imageUri = image, notify = followUp.isNotBlank() && notify))
@@ -145,7 +159,29 @@ internal fun VisitEditor(
                 style = MaterialTheme.typography.titleMedium)
             Text("병명이 정해지지 않았어도 저장할 수 있어요.", style = MaterialTheme.typography.bodyMedium)
             HealthText("진단 또는 설명 (선택)", assessment, { assessment = it }, 1000, true)
-            HealthText("검사명 · 결과 · 단위 (선택)", tests, { tests = it }, 1000, true)
+            HealthText("확인한 질환 또는 관리 주제 (선택)", subject, { subject = it }, 60)
+            subjects.filter { it != subject && it.contains(subject.trim(), ignoreCase = true) }.take(4).forEach { name ->
+                TextButton(onClick = { subject = name }) { Text("이어서 관리 · $name") }
+            }
+            HealthText("검사 결과 원문 (선택)", tests, { tests = it }, 1000, true)
+            readings.chunked(4).forEachIndexed { index, fields ->
+                val offset = index * 4
+                fun editField(field: Int, value: String) {
+                    readings = ArrayList(readings).apply { set(offset + field, value) }
+                }
+                HorizontalDivider()
+                Text("수치 검사 ${index + 1}", style = MaterialTheme.typography.titleMedium)
+                HealthDate("검사일", fields[0], { editField(0, it) })
+                HealthText("검사 항목", fields[1], { editField(1, it) }, 48)
+                HealthText("측정값", fields[2], { editField(2, it) }, 24)
+                HealthText("단위", fields[3], { editField(3, it) }, 24)
+                TextButton(onClick = {
+                    readings = ArrayList(readings).apply { subList(offset, offset + 4).clear() }
+                }) { Text("검사 ${index + 1} 입력 취소") }
+            }
+            if (readings.size < 120) TextButton(onClick = {
+                readings = ArrayList(readings).apply { addAll(listOf(date, "", "", "")) }
+            }) { Text("비교할 검사 수치 추가") }
             HealthText("처방과 주의사항 (선택)", prescription, { prescription = it }, 1000, true)
             HealthPhoto(store, original?.photoFile, image) { image = it }
 

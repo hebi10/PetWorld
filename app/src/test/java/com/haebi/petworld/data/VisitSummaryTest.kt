@@ -79,6 +79,17 @@ class VisitSummaryTest {
         assertTrue(visitSummary(pet, emptyList(), future, withoutUpcoming, created).sources.isEmpty())
     }
 
+    @Test fun aReadingFollowsItsOwnDayWithoutImportingAnOlderVisit() {
+        val reading = LabReading("2026-01-23", "항목", "5.0", "U/L")
+        val info = Visit("이전 병원", "", "", "", "", "종료", "", "09:00",
+            emptyList(), emptyList(), "진료", readings = listOf(reading))
+        val row = info.row("a", "이전 방문", "2025-12-31")
+        val report = visitSummary(pet, emptyList(), listOf(row), scope, created)
+        assertTrue(report.lines.any { reading.label() in it })
+        assertFalse(report.lines.any { "이전 방문" in it || "이전 병원" in it })
+        assertTrue(report.sources.isEmpty())
+    }
+
     @Test fun periodInProgressHasPreviousPrescriptionButNotOtherSectionsOrFutureDoses() {
         val rx = Prescription("병원 지시 메모", "2026-02-05", listOf("07:00", "20:00"), "보호자", "")
             .row("a", "약 A", "2026-01-01")
