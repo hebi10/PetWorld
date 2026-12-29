@@ -1,6 +1,7 @@
 package com.haebi.petworld.data.room
 
 import android.content.Context
+import com.haebi.petworld.data.*
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -97,6 +98,26 @@ class LegacyRoomMigrationTest {
             repository.save(com.haebi.petworld.data.HealthChange(archived))
         }.isFailure)
         assertEquals(listOf(growth), book.listAll())
+    }
+
+    @Test fun anActualDoseAndItsAlarmAreCommittedOnlyOnce() = runBlocking {
+        openRoom()
+        val repo = HealthRepository(database)
+        val day = "2025-01-20"
+        val plan = Prescription("병원 안내", day, listOf("10:00", "17:00"), "", "")
+            .row("cat-1", "처방 A", day)
+        repo.save(HealthChange(plan, notify = true))
+        val slot = day + "T10:00"
+        val actual = doseRow(plan, slot, "실시", day + "T10:11", "가족", "")
+        repo.save(HealthChange(actual))
+        assertTrue(runCatching { repo.save(HealthChange(actual)) }.isFailure)
+        val stored = database.healthDao().forPet("cat-1")
+        assertEquals(2, stored.size)
+        assertEquals(day + "T10:11", stored.single { it.kind == DOSE }.dose().actual)
+        val event = database.routineDao().occurrences().single()
+        assertEquals("DONE", event.status)
+        assertEquals(slot, event.scheduledAt)
+        assertTrue(database.healthDao().forPet("dog-2").isEmpty())
     }
 
     @Test fun existingProfilesSurviveAndRoomCanAddCareRecords() = runBlocking {

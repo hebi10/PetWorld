@@ -46,7 +46,7 @@ internal fun HealthEntryEntity.prevention(): Prevention = JSONObject(detail).run
 
 // Managed alarms use the same device consent and rescheduling path as ordinary care.
 // Only the health book can change their dates or mark a procedure as performed.
-internal fun RoutineEntity.isHealthAlarm() = id.startsWith("health:") && source == "health"
+internal fun RoutineEntity.isHealthAlarm() = id.startsWith("health:") && (source == "health" || source?.startsWith("health@") == true)
 internal fun HealthEntryEntity.alarmPrefix() = "health:$id:"
 internal fun HealthEntryEntity.alarm(time: String, notify: Boolean, day: String = date, slot: String = "0") =
     RoutineEntity(alarmPrefix() + slot, petId, title, day, time, notify = notify,
@@ -56,6 +56,7 @@ internal fun healthSchedules(row: HealthEntryEntity, notify: Boolean): List<Rout
     PREVENTION -> row.prevention().let {
         if (it.status == "예정") listOf(row.alarm(it.time, notify)) else emptyList()
     }
+    MEDICINE -> row.medicationSchedules(notify)
     VISIT -> row.visit().let {
         if (it.followUp.isNotEmpty()) listOf(row.alarm(it.time, notify, it.followUp)) else emptyList()
     }

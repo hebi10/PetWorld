@@ -23,6 +23,8 @@ internal data class CareDue(
 )
 
 private fun RoutineEntity.matches(date: LocalDate): Boolean {
+    if (isHealthAlarm() && source?.startsWith("health@") == true &&
+        date.toString() > source.substringAfter('@')) return false
     val start = LocalDate.parse(startDate)
     return if (weekdays == 0) date == start
         else date >= start && weekdays and (1 shl (date.dayOfWeek.value - 1)) != 0
@@ -70,6 +72,9 @@ internal fun RoutineEntity.checked(): RoutineEntity {
     require(time.length == 5 && LocalTime.parse(time).toString() == time)
     require(weekdays in 0..127)
     require(zoneId == null || (ZoneId.of(zoneId).id == zoneId && weekdays == 0))
+    if (isHealthAlarm() && source?.startsWith("health@") == true) {
+        require(weekdays == 127 && LocalDate.parse(source.substringAfter('@')) >= LocalDate.parse(startDate))
+    }
     require(!confirmed || notify)
     require(source == null || (source.isNotBlank() && source.length <= 120))
     if (source == "vaccine") {
