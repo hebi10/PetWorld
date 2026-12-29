@@ -4,11 +4,17 @@ import androidx.room.withTransaction
 import com.haebi.petworld.data.backup.PetWorldMutationGate
 import com.haebi.petworld.data.room.*
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 internal data class HealthChange(
     val row: HealthEntryEntity,
     val original: HealthEntryEntity? = null,
+    val imageUri: String? = null,
+    val notify: Boolean = false,
+    val next: HealthEntryEntity? = null,
+    val legacyDate: String? = null,
 )
 
 internal data class HealthState(
@@ -30,24 +36,80 @@ internal fun validateHealthData(pets: List<PetEntity>, rows: List<HealthEntryEnt
         require(row.photoFile == null || Regex("pet_[a-z0-9-]+[.]jpg").matches(row.photoFile))
         when (row.kind) {
             "GROWTH" -> validateGrowth(row)
+            PREVENTION -> row.prevention()
             else -> error("지원하지 않는 건강 기록입니다.")
         }
     }
 }
 
-internal class HealthRepository(private val db: PetWorldDatabase) {
+internal class HealthRepository(
+    private val db: PetWorldDatabase,
+    private val photos: PetPhotoStore? = null,
+) {
     suspend fun save(change: HealthChange) = PetWorldMutationGate.mutex.withLock {
-        db.withTransaction {
-            val row = change.row
-            val pet = db.petDao().find(row.petId)?.takeUnless { it.isArchived }
-                ?: error("활성 프로필을 확인해 주세요.")
-            val original = db.healthDao().find(row.id)
-            check(original == change.original && (original == null ||
-                (row.petId == original.petId && row.kind == original.kind))) {
-                "이미 변경된 기록입니다. 다시 열어 주세요."
+        withContext(NonCancellable) {
+            val fresh = change.imageUri?.let { requireNotNull(photos).importPhoto(it) }
+            try {
+                db.withTransaction { write(change, fresh) }
+            } catch (error: Throwable) {
+                if (fresh != null) photos?.delete(fresh)
+                throw error
             }
-            validateHealthData(listOf(pet), listOf(row))
-            db.healthDao().put(row)
+            if (fresh != null) photos?.deleteUnused(db, listOf(change.original?.photoFile))
+            Unit
+        }
+    }
+
+    private suspend fun write(change: HealthChange, fresh: String?) {
+        val row = change.row
+        val pet = db.petDao().find(row.petId)?.takeUnless { it.isArchived }
+            ?: error("활성 프로필을 확인해 주세요.")
+        val dao = db.healthDao()
+        val original = dao.find(row.id)
+        check(original == change.original && row.photoFile == original?.photoFile &&
+            (original == null || row.petId == original.petId && row.kind == original.kind)) {
+            "이미 변경된 기록입니다. 다시 열어 주세요."
+        }
+        val value = row.copy(photoFile = fresh ?: row.photoFile)
+        val writes = listOfNotNull(value, change.next)
+        change.next?.let {
+            require(it.kind == PREVENTION && it.prevention().status == "예정" &&
+                it.photoFile == null && dao.find(it.id) == null)
+        }
+        validateHealthData(listOf(pet), writes)
+        change.legacyDate?.let { date ->
+            // Only an explicit transfer may retire the old date. Completed care stays untouched.
+            require(row.kind == PREVENTION && pet.nextVaccinationDate == date)
+            check(db.petDao().update(pet.copy(nextVaccinationDate = null)) == 1)
+            db.routineDao().routines().firstOrNull { it.id == vaccineId(pet.id) }?.let {
+                db.routineDao().putRoutine(it.copy(paused = true, notify = false, confirmed = false))
+            }
+        }
+        for (entry in writes) {
+            dao.put(entry)
+            if (entry.kind != "GROWTH") updateAlarms(entry, change.notify)
+        }
+    }
+
+    private suspend fun updateAlarms(entry: HealthEntryEntity, notify: Boolean) {
+        val routine = db.routineDao()
+        val schedules = healthSchedules(entry, notify)
+        val old = routine.routines().filter { it.id.startsWith(entry.alarmPrefix()) }
+        for (row in old) {
+            require(row.petId == entry.petId && row.isHealthAlarm())
+            if (schedules.none { it.id == row.id }) {
+                routine.putRoutine(row.copy(paused = true, notify = false, confirmed = false))
+            }
+        }
+        for (row in schedules) {
+            val previous = old.find { it.id == row.id }
+            if (previous?.startDate != row.startDate || previous.time != row.time) {
+                val key = row.startDate + "T" + row.time
+                routine.occurrences().firstOrNull {
+                    it.routineId == row.id && it.petId == row.petId && it.scheduledAt == key && it.status == "PENDING"
+                }?.let { routine.putOccurrence(it.copy(notifiedAt = null, snoozeUntil = null)) }
+            }
+            routine.putRoutine(row)
         }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import com.haebi.petworld.data.isHealthAlarm
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -50,7 +51,7 @@ private val datedTime = DateTimeFormatter.ofPattern("M월 d일 HH:mm")
 internal fun hasCareSchedules(
     profiles: List<PetProfile>, selectedId: String?, rows: List<RoutineEntity>,
 ): Boolean = profiles.any { pet ->
-    (selectedId == null || pet.id == selectedId) && schedulesFor(pet, rows).isNotEmpty()
+    (selectedId == null || pet.id == selectedId) && schedulesFor(pet, rows).any { !it.isHealthAlarm() }
 }
 
 @Composable

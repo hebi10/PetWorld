@@ -1,0 +1,39 @@
+package com.haebi.petworld.data
+
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class PreventionTest {
+    private val date = "2026-04-18"
+    private val plan = Prevention("접종", "2", "마을병원", "", "예정", "09:30")
+
+    @Test fun independentSeriesAndNoInferredCompletion() {
+        val a = plan.row("p", "백신 A", date)
+        val b = plan.row("p", "백신 B", date)
+        val first = healthSchedules(a, true).single()
+        val other = healthSchedules(b, true).single()
+        assertNotEquals(first.id, other.id)
+        assertEquals("예정", a.prevention().status)
+        val moved = a.copy(date = "2026-04-21")
+        assertEquals(first.id, healthSchedules(moved, false).single().id)
+        assertFalse(healthSchedules(moved, false).single().notify)
+        assertEquals(date, other.startDate)
+        assertTrue(healthSchedules(plan.copy(status = "취소").row("p", "백신 A", date), true).isEmpty())
+    }
+
+    @Test fun actualDayAndNextAppointmentAreIndependent() {
+        val record = plan.copy(status = "실시", scheduled = date).row("p", "백신 A", "2026-04-20")
+        val next = plan.copy(dose = "3").row("p", "백신 A", "2026-05-01")
+        assertEquals(date, record.prevention().scheduled)
+        assertEquals("2026-04-20", record.date)
+        assertEquals("2", record.prevention().dose)
+        assertTrue(healthSchedules(record, true).isEmpty())
+        assertTrue(healthSchedules(next, true).single().confirmed)
+        assertTrue(runCatching { plan.copy(category = "진단").row("p", "항목", date) }.isFailure)
+    }
+}

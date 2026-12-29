@@ -84,14 +84,18 @@ internal fun PetHealthScreen(
     petId: String,
     checklist: AdoptionChecklist,
     onSaveChecklist: suspend (AdoptionChecklist) -> Result<Unit>,
+    growth: @Composable () -> Unit = {},
+    showOverview: Boolean = true,
     healthBook: @Composable () -> Unit = {},
 ) {
     val summary = remember(records) { recentWeightSummary(records) }
     Text(
-        "${petName}의 체중·건강",
+        if (showOverview) "${petName}의 체중·건강" else "${petName}의 건강수첩",
         modifier = Modifier.semantics { heading() },
         style = MaterialTheme.typography.headlineLarge,
     )
+    healthBook()
+    if (!showOverview) return
     Text("다가오는 일정", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     when {
         routines.failed -> PetSurfaceCard(Modifier.fillMaxWidth()) {
@@ -102,7 +106,7 @@ internal fun PetHealthScreen(
         else -> AppointmentPanel(healthAppointments(upcoming, petId, today), onVisit, onEdit)
     }
     HealthWeightSummary(summary, onAddWeight)
-    healthBook()
+    growth()
     PetAdoptionChecklistCard(
         petId = petId,
         checklist = checklist,
