@@ -17,6 +17,7 @@ import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.Visit
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
+import com.haebi.petworld.data.room.RoutineEntity
 import com.haebi.petworld.ui.theme.ThemeMode
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
@@ -95,6 +96,7 @@ class PetWorldSettingsCaptureTest {
                 seed(mode)
                 verifyHealthBook(mode)
             }
+            verifyNextCareWithOverdueHealthTask()
         } finally {
             runBlocking {
                 database.petDao().deleteAll()
@@ -103,6 +105,28 @@ class PetWorldSettingsCaptureTest {
             }
         }
         verifyEmptyStart()
+    }
+
+    private fun verifyNextCareWithOverdueHealthTask() {
+        seed(ThemeMode.LIGHT)
+        val today = LocalDate.now()
+        val petId = "ui04-cat"
+        val prevention = Prevention("접종", "1차", "", "", "예정", "09:00")
+            .row(petId, "지난 접종", today.minusDays(1).toString())
+        val routine = RoutineEntity(
+            id = "ui04-next-care", petId = petId, title = "발톱 확인",
+            startDate = today.plusDays(1).toString(), time = "10:00",
+        )
+        runBlocking {
+            database.healthDao().insertAll(listOf(prevention))
+            database.routineDao().putRoutine(routine)
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            seen("나비의 하루")
+            seen("지난 일정 확인 · 1건")
+            tap("다음 일정 보기")
+            seen("일정 수정")
+        }
     }
 
     // Keep the five settings captures intact. Health evidence has its own directory.
