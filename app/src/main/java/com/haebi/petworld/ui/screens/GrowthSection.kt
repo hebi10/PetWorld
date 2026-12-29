@@ -28,6 +28,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import com.haebi.petworld.data.GrowthFacts
+import com.haebi.petworld.data.PREVENTION
+import com.haebi.petworld.data.SYMPTOM
+import com.haebi.petworld.data.VISIT
+import com.haebi.petworld.data.prevention
 import com.haebi.petworld.data.PetProfile
 import com.haebi.petworld.data.WeightUnit
 import com.haebi.petworld.data.displayValue
@@ -59,6 +63,7 @@ internal fun GrowthSection(
     growth: HealthEntryEntity?,
     records: List<CareEntity>,
     today: LocalDate,
+    entries: List<HealthEntryEntity>,
     save: suspend (HealthEntryEntity) -> Result<Unit>,
 ) {
     key(pet.id) {
@@ -66,6 +71,11 @@ internal fun GrowthSection(
         val facts = remember(row) { row?.let { growthFacts(it) } }
         val weights = remember(records, pet.id) {
             weightTrendData(records.filter { it.petId == pet.id }).entries.asReversed()
+        }
+        val events = remember(entries, pet.id) {
+            entries.filter { it.petId == pet.id &&
+                (it.kind == VISIT || it.kind == SYMPTOM || it.kind == PREVENTION && it.prevention().status == "실시")
+            }.groupBy { it.date }
         }
         var editing by rememberSaveable { mutableStateOf(false) }
         var visible by rememberSaveable { mutableStateOf(3) }
@@ -100,6 +110,15 @@ internal fun GrowthSection(
                             style = MaterialTheme.typography.bodyMedium, color = secondary)
                         Text(reading.displayValue() + (difference?.let { "  ·  직전 대비 $it" } ?: ""),
                             style = MaterialTheme.typography.bodyLarge)
+                        events[reading.localDate().toString()].orEmpty().forEach { event ->
+                            val category = when (event.kind) {
+                                VISIT -> "진료"
+                                SYMPTOM -> "관찰"
+                                else -> event.prevention().category
+                            }
+                            Text("같은 날 $category · ${event.title}", color = secondary,
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
                 if (weights.size > visible) TextButton(onClick = { visible += 10 }) {

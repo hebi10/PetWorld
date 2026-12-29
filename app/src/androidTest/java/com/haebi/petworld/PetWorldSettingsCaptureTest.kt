@@ -9,7 +9,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import com.haebi.petworld.data.GrowthFacts
+import com.haebi.petworld.data.Prescription
+import com.haebi.petworld.data.Prevention
+import com.haebi.petworld.data.Symptom
 import com.haebi.petworld.data.ThemePreferences
+import com.haebi.petworld.data.Visit
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
 import com.haebi.petworld.ui.theme.ThemeMode
@@ -18,6 +23,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
 class PetWorldSettingsCaptureTest {
@@ -76,6 +82,7 @@ class PetWorldSettingsCaptureTest {
                 }
                 assertTrue(File(folder, "S30-settings-compact.png").isFile)
                 assertTrue(File(folder, "S16-manager-after-cancel.png").isFile)
+                verifyHealthBook(mode)
             }
         } finally {
             runBlocking {
@@ -85,6 +92,93 @@ class PetWorldSettingsCaptureTest {
             }
         }
         verifyEmptyStart()
+    }
+
+    // Keep the five settings captures intact. Health evidence has its own directory.
+    private fun verifyHealthBook(mode: ThemeMode) {
+        val folder = File(root, "health/${mode.name.lowercase()}").apply { check(mkdirs()) }
+        val today = LocalDate.now()
+        val pet = "ui04-cat"
+        val start = today.minusDays(2).toString()
+        val observation = Symptom("08:20", "평소보다 남김", "", "")
+            .row(pet, "식사량 변화", today.minusDays(3).toString())
+        val visit = Visit(
+            clinic = "샘플 동물병원", reason = "식사량 변화", assessment = "",
+            tests = "", prescription = "", status = "경과 관찰", followUp = "", time = "10:00",
+            links = listOf(observation.id), careIds = emptyList(), category = "진료",
+        ).row(pet, "상담 기록", start)
+        val entries = listOf(
+            GrowthFacts(today, today.minusDays(10), 2, "M").toRow(pet),
+            Prevention("접종", "1차", "", "", "실시", "09:00")
+                .row(pet, "접종 기록", today.minusDays(6).toString()),
+            observation, visit,
+            Prescription("처방전 참고", today.toString(), listOf("08:00", "20:00"), "보호자", visit.id)
+                .row(pet, "처방 A", start),
+        )
+        runBlocking { database.healthDao().insertAll(entries) }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            seen("나비의 하루")
+            tap("건강")
+            seen("나비의 체중·건강")
+            tap("성장")
+            seen("성장 정보 수정")
+            seen("약 2개월")
+            capture(folder, "01-growth")
+
+            healthTopic("예방수첩")
+            seen("접종·검진·구충 추가")
+            seen("접종 기록")
+            capture(folder, "02-prevention")
+            verifyCancel("접종·검진·구충 추가", "나비의 예방 기록")
+
+            healthTopic("증상·진료")
+            seen("증상 기록")
+            seen("상담 기록")
+            capture(folder, "03-visit")
+            verifyCancel("진료·검사 기록", "나비의 진료 기록")
+
+            healthTopic("투약")
+            seen("처방 등록")
+            seen("처방 A")
+            capture(folder, "04-medicine")
+            verifyCancel("처방 등록", "나비의 처방 등록")
+
+            healthTopic("진료 요약")
+            seen("요약 만들기")
+            tap("요약 만들기")
+            seen("진료 요약 미리보기")
+            capture(folder, "05-report")
+            tap("닫기")
+            seen("요약 만들기")
+        }
+        runBlocking {
+            check(database.healthDao().forPet(pet).toSet() == entries.toSet())
+            check(database.healthDao().forPet("ui04-dog").isEmpty())
+            check(database.routineDao().routines().isEmpty())
+        }
+    }
+
+    private fun healthTopic(label: String) {
+        // A tall form may leave the selectors above the viewport.
+        repeat(8) {
+            if (device.hasObject(By.text(label))) {
+                tap(label)
+                return
+            }
+            scroll(false)
+            device.waitForIdle()
+        }
+        failWithScreen("건강수첩 항목을 찾을 수 없습니다. $label")
+    }
+
+    private fun verifyCancel(button: String, heading: String) {
+        tap(button)
+        seen(heading)
+        tap("취소")
+        if (!device.wait(Until.gone(By.text(heading)), 4_000)) {
+            failWithScreen("입력창이 닫히지 않았습니다. $heading")
+        }
+        seen(button)
     }
 
     private fun verifyEmptyStart() {

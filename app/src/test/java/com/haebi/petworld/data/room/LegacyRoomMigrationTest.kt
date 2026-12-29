@@ -100,6 +100,35 @@ class LegacyRoomMigrationTest {
         assertEquals(listOf(growth), book.listAll())
     }
 
+    @Test fun transferringAnUnknownDateAndReschedulingOnlyOneVaccinePreservesHistory() = runBlocking {
+        openRoom()
+        val id = "cat-1"
+        val first = "2026-01-01"
+        val next = "2026-03-01"
+        val dao = database.petDao()
+        val routines = database.routineDao()
+        val repo = HealthRepository(database)
+        dao.update(requireNotNull(dao.find(id)).copy(nextVaccinationDate = first))
+        val event = OccurrenceEntity(id, vaccineId(id), first + "T09:00", "DONE", "예방접종")
+        routines.putOccurrence(event)
+        val entry = Prevention("접종", "1차", "", "", "실시", "09:00", first)
+            .row(id, "접종 A", "2026-01-02")
+        val planned = Prevention("접종", "2차", "", "", "예정", "09:00", previousId = entry.id)
+        val second = planned.row(id, "접종 A", next)
+        val other = planned.copy(previousId = "").row(id, "접종 B", next)
+        repo.save(HealthChange(entry, notify = true, next = second, legacyDate = first))
+        repo.save(HealthChange(other, notify = true))
+        assertNull(dao.find(id)?.nextVaccinationDate)
+        val moved = second.copy(date = "2026-03-10")
+        repo.save(HealthChange(moved, second))
+        assertFalse(routines.routines().single { it.id.startsWith(second.alarmPrefix()) }.notify)
+        assertTrue(routines.routines().single { it.id.startsWith(other.alarmPrefix()) }.confirmed)
+        repo.save(HealthChange(second, moved, notify = true))
+        assertEquals(2, routines.routines().count { it.startDate == next && it.confirmed && !it.paused })
+        assertEquals(listOf(event), routines.occurrences())
+        assertEquals(setOf(entry, second, other), database.healthDao().forPet(id).toSet())
+    }
+
     @Test fun anActualDoseAndItsAlarmAreCommittedOnlyOnce() = runBlocking {
         openRoom()
         val repo = HealthRepository(database)

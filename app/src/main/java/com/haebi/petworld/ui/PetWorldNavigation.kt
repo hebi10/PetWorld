@@ -90,6 +90,7 @@ import com.haebi.petworld.data.isHealthAlarm
 import com.haebi.petworld.data.prevention
 import com.haebi.petworld.data.PREVENTION
 import com.haebi.petworld.data.MEDICINE
+import com.haebi.petworld.ui.screens.VisitSummarySection
 import com.haebi.petworld.ui.screens.MedicationSection
 import com.haebi.petworld.ui.screens.MedicationToday
 import com.haebi.petworld.data.VISIT
@@ -315,7 +316,7 @@ internal fun PetWorldApp(
             consumeReminder()
         }
     }
-    val tabContentScroll = key(tab, current?.id) { rememberScrollState() }
+    val tabContentScroll = key(tab, current?.id, if (tab == PrimaryTab.HEALTH) topic else null) { rememberScrollState() }
     val timelineState = key(current?.id, selectedTypeFilter, selectedRange, today) {
         rememberSaveableStateHolder()
     }
@@ -784,7 +785,8 @@ internal fun PetWorldApp(
                                                 })
                                             }
                                             val plans = book.entries.filter { it.kind == PREVENTION && it.prevention().status == "예정" }
-                                            plans.minByOrNull { it.date }?.let { next ->
+                                            val (past, ahead) = plans.partition { it.date < today.toString() }
+                                            listOfNotNull(past.maxByOrNull { it.date }, ahead.minByOrNull { it.date }).forEach { next ->
                                                 val label = if (next.date < today.toString()) "실시 여부 확인" else "예방 일정"
                                                 PetSecondaryButton("$label · ${next.date} ${next.title}", {
                                                     topic = HealthTopic.PREVENTION_BOOK
@@ -831,7 +833,7 @@ internal fun PetWorldApp(
                                 onAddWeight = { startCare(CareType.WEIGHT) },
                                 growth = {
                                     if (book.ready) key(current.id) {
-                                        GrowthSection(current, book.growth, records, today) {
+                                        GrowthSection(current, book.growth, records, today, book.entries) {
                                             saveHealth(HealthChange(it, book.growth))
                                         }
                                     }
@@ -847,6 +849,8 @@ internal fun PetWorldApp(
                                             }
                                             when (topic) {
                                                 HealthTopic.GROWTH -> Unit
+                                                HealthTopic.REPORT -> VisitSummarySection(
+                                                    current, book.entries, records, today, photoStore, { careDetailId = it })
                                                 HealthTopic.MEDS -> MedicationSection(
                                                     retryRoutines,
                                                     current, book, routines, now.atZone(zone).toLocalDateTime(), saveHealth)
@@ -856,7 +860,7 @@ internal fun PetWorldApp(
                                                     pendingSymptom == current.id, { pendingSymptom = null })
                                                 HealthTopic.PREVENTION_BOOK -> PreventionSection(
                                                     retryRoutines,
-                                                    current, book, routines, today, photoStore, saveHealth)
+                                                    current, book, routines, today, photoStore, records, saveHealth)
                                             }
                                         }
                                     }

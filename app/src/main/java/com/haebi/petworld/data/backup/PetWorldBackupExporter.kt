@@ -63,6 +63,7 @@ class PetWorldBackupExporter(
         validateHealthData(pets, rows.health)
         com.haebi.petworld.data.validateClinicalLinks(rows.health, rows.entries)
         com.haebi.petworld.data.validateDoses(rows.health)
+        com.haebi.petworld.data.checkPreventionLinks(rows.health)
         val themeMode = preferences.themeMode.first().name
         val selectedPetId = preferences.selectedPetId.first()?.takeIf { selected ->
             pets.any { it.id == selected }

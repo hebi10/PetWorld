@@ -417,6 +417,7 @@ class PetWorldBackupRestorer(
         validateHealthData(rows.pets, rows.health)
         com.haebi.petworld.data.validateClinicalLinks(rows.health, rows.entries)
         com.haebi.petworld.data.validateDoses(rows.health)
+        com.haebi.petworld.data.checkPreventionLinks(rows.health)
         ArchiveData(rows, requireNotNull(settings))
     }
 

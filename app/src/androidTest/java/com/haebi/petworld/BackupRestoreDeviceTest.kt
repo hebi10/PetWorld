@@ -8,7 +8,19 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.haebi.petworld.data.CareDraft
 import com.haebi.petworld.data.CareType
 import com.haebi.petworld.data.EliminationKind
+import com.haebi.petworld.data.GrowthFacts
+import com.haebi.petworld.data.HealthChange
+import com.haebi.petworld.data.HealthRepository
+import com.haebi.petworld.data.Prescription
+import com.haebi.petworld.data.Prevention
+import com.haebi.petworld.data.Symptom
 import com.haebi.petworld.data.ThemePreferences
+import com.haebi.petworld.data.Visit
+import com.haebi.petworld.data.doseHistory
+import com.haebi.petworld.data.doseRow
+import com.haebi.petworld.data.prescription
+import com.haebi.petworld.data.slots
+import com.haebi.petworld.data.visit
 import com.haebi.petworld.data.backup.PetWorldBackupExporter
 import com.haebi.petworld.data.backup.PetWorldBackupRestorer
 import com.haebi.petworld.data.backup.PetWorldMutationGate
@@ -31,6 +43,7 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.LocalDate
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -116,6 +129,99 @@ class BackupRestoreDeviceTest {
         photo.delete()
         assertFalse(PetWorldRecoveryJournal(context).hasPending())
     }
+    }
+
+    @Test fun healthReportRendersLongKoreanTextAcrossPages() {
+        val content = listOf("나비의 진료 요약", "2026-12-01 ~ 2026-12-30", "■ 체중") +
+            List(180) { "생후 2개월 · 체중 측정 ${900 + it}g · 기록한 변화" }
+        val stream = ByteArrayOutputStream()
+        val pages = runBlocking { com.haebi.petworld.ui.screens.writeHealthPdf(content) { stream } }
+        assertTrue(pages > 1)
+        val bytes = stream.toByteArray()
+        assertEquals("%PDF-", String(bytes, 0, 5, Charsets.US_ASCII))
+        assertTrue(String(bytes.takeLast(64).toByteArray(), Charsets.US_ASCII).contains("%%EOF"))
+    }
+
+    @Test fun healthBookRoundTripPreservesPetLinksPhotosAndDoseHistoryWithoutAlarmConsent() {
+        runBlocking {
+            val a = pet(UUID.randomUUID().toString())
+            val b = pet(UUID.randomUUID().toString()).copy(name = "QA 강아지", species = "DOG")
+            database.petDao().insert(a)
+            database.petDao().insert(b)
+            val health = HealthRepository(database)
+            val day = LocalDate.now().minusDays(5)
+            val growth = GrowthFacts(day, day.minusDays(1), 2, "M").toRow(a.id)
+            val other = GrowthFacts(day, day, 8, "W").toRow(b.id)
+            health.save(HealthChange(growth))
+            health.save(HealthChange(other))
+            val photoName = "pet_${UUID.randomUUID()}.jpg"
+            val photo = File(context.filesDir, "pet_photos/$photoName")
+            photo.parentFile!!.mkdirs()
+            val password = UUID.randomUUID().toString().toCharArray()
+            try {
+                val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+                try {
+                    photo.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+                } finally {
+                    bitmap.recycle()
+                }
+                val jpeg = photo.readBytes()
+                val vaccine = Prevention("접종", "1차", "QA 병원", "수첩", "실시", "09:00")
+                    .row(a.id, "접종 A", day.minusDays(1).toString()).copy(photoFile = photoName)
+                // Only the vaccination owns this file. A profile or care photo cannot mask a lost reference.
+                database.healthDao().insertAll(listOf(vaccine))
+                val symptom = Symptom("07:00", "관찰", "1시간", "1회").row(a.id, "식욕 변화", day.toString())
+                val visit = Visit("QA 병원", "상담", "설명", "검사", "기록", "경과 관찰",
+                    day.plusDays(7).toString(), "10:00", listOf(symptom.id), emptyList(), "진료")
+                    .row(a.id, "방문", day.toString())
+                health.save(HealthChange(symptom))
+                assertTrue(runCatching { health.save(HealthChange(visit.copy(petId = b.id))) }.isFailure)
+                health.save(HealthChange(visit, notify = true))
+                val plan = Prescription("처방 메모", day.plusDays(2).toString(),
+                    listOf("08:00", "20:00"), "보호자", visit.id).row(a.id, "약 A", day.toString())
+                health.save(HealthChange(plan, notify = true))
+                val slots = plan.slots()
+                assertEquals(6, slots.size)
+                for (slot in slots.take(4)) {
+                    health.save(HealthChange(doseRow(plan, slot, "실시", slot, "보호자", "")))
+                }
+                val skipped = doseRow(plan, slots[4], "건너뜀", "", "보호자", "")
+                health.save(HealthChange(skipped))
+                val duplicate = doseRow(plan, slots[4], "실시", slots[4], "보호자", "")
+                assertTrue(runCatching { health.save(HealthChange(duplicate)) }.isFailure)
+                val entries = database.healthDao().listAll()
+                val alarms = database.routineDao().routines()
+                val events = database.routineDao().occurrences()
+                assertEquals(11, entries.size)
+                assertEquals(3, alarms.size)
+                assertTrue(alarms.all { it.confirmed && it.notify })
+                assertEquals(5, events.size)
+                val bytes = ByteArrayOutputStream().also {
+                    PetWorldBackupExporter(context, database, settings).exportToStream(it, password)
+                }.toByteArray()
+
+                database.petDao().deleteAll()
+                assertTrue(database.healthDao().listAll().isEmpty())
+                assertTrue(photo.delete())
+                PetWorldBackupRestorer(context, database, settings).restoreFromStream(bytes.inputStream(), password)
+                assertEquals(setOf(a, b), database.petDao().list().toSet())
+                assertEquals(entries, database.healthDao().listAll())
+                assertEquals(listOf(other), database.healthDao().forPet(b.id))
+                assertTrue(jpeg.contentEquals(photo.readBytes()))
+                assertEquals(alarms.map { it.copy(confirmed = false) }.toSet(), database.routineDao().routines().toSet())
+                assertEquals(events.toSet(), database.routineDao().occurrences().toSet())
+                val restored = database.healthDao().forPet(a.id)
+                val restoredPlan = restored.single { it.id == plan.id }
+                val linkedVisit = restored.single { it.id == restoredPlan.prescription().visitId }
+                assertEquals(listOf(symptom.id), linkedVisit.visit().links)
+                val history = doseHistory(restoredPlan, restored, day.plusDays(3).atStartOfDay())
+                assertEquals(listOf("실시", "실시", "실시", "실시", "건너뜀", "미확인"), history.map { it.state })
+                assertFalse(PetWorldRecoveryJournal(context).hasPending())
+            } finally {
+                password.fill('\u0000')
+                photo.delete()
+            }
+        }
     }
 
     @Test fun interruptedRestoreRecoversPreviousStateAfterDatabaseReopen() { runBlocking {
