@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.room.CareEntity
+import com.haebi.petworld.data.room.HealthEntryEntity
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
 import com.haebi.petworld.ui.theme.ThemeMode
@@ -60,6 +61,10 @@ class PetWorldBackupExporterTest {
                 stoolCondition = "FORMED",
             ))
             database.careDao().insert(care("entry-2", "dog", null))
+            database.healthDao().insertAll(listOf(HealthEntryEntity(
+                id = "growth:dog", petId = "dog", kind = "GROWTH", date = "2026-01-01",
+                title = "성장 정보", detail = """{"adopted":"2026-01-01"}""", photoFile = null,
+            )))
             preferences.setThemeMode(ThemeMode.DARK)
             preferences.selectPet("dog")
 
@@ -81,7 +86,14 @@ class PetWorldBackupExporterTest {
             verified.delete()
 
             val data = JSONObject(String(archive.getValue("data.json"), Charsets.UTF_8))
-            assertEquals(4, data.getInt("schemaVersion"))
+            assertEquals(5, data.getInt("schemaVersion"))
+            val growth = data.getJSONArray("healthEntries").byId("growth:dog")
+            assertEquals("dog", growth.getString("petId"))
+            assertEquals("GROWTH", growth.getString("kind"))
+            assertEquals("2026-01-01", growth.getString("date"))
+            assertEquals("성장 정보", growth.getString("title"))
+            assertEquals("2026-01-01", JSONObject(growth.getString("detail")).getString("adopted"))
+            assertTrue(growth.has("photoFile") && growth.isNull("photoFile"))
             assertEquals(0, data.getJSONArray("routines").length())
             assertEquals(0, data.getJSONArray("occurrences").length())
             assertEquals(0, data.getJSONArray("hiddenSuggestions").length())
@@ -104,7 +116,7 @@ class PetWorldBackupExporterTest {
 
             val manifest = JSONObject(String(archive.getValue("manifest.json"), Charsets.UTF_8))
             assertEquals(1, manifest.getInt("formatVersion"))
-            assertEquals(4, manifest.getInt("schemaVersion"))
+            assertEquals(5, manifest.getInt("schemaVersion"))
             val items = manifest.getJSONArray("files")
             assertEquals(2, items.length())
             for (index in 0 until items.length()) {
@@ -121,6 +133,16 @@ class PetWorldBackupExporterTest {
             preferences.setThemeMode(ThemeMode.SYSTEM)
             preferences.selectPet(null)
         }
+    }
+
+    @Test fun healthPhotoReferencesArePartOfTheBackupAndRecoverySet() {
+        val name = "pet_health.jpg"
+        val symptom = HealthEntryEntity(
+            id = "symptom-1", petId = "cat", kind = "SYMPTOM", date = "2026-01-01",
+            title = "식욕", detail = "{}", photoFile = name,
+        )
+        val rows = listOf(symptom, symptom.copy(id = "symptom-2"))
+        assertEquals(setOf(name), backupPhotoReferences(listOf(pet("cat", null)), emptyList(), rows))
     }
 
     @Test fun rejectsMissingReferencedPhotoRatherThanCreatingIncompleteBackup() = runBlocking {

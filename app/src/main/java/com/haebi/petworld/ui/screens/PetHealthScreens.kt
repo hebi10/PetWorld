@@ -84,6 +84,7 @@ internal fun PetHealthScreen(
     petId: String,
     checklist: AdoptionChecklist,
     onSaveChecklist: suspend (AdoptionChecklist) -> Result<Unit>,
+    healthBook: @Composable () -> Unit = {},
 ) {
     val summary = remember(records) { recentWeightSummary(records) }
     Text(
@@ -101,6 +102,7 @@ internal fun PetHealthScreen(
         else -> AppointmentPanel(healthAppointments(upcoming, petId, today), onVisit, onEdit)
     }
     HealthWeightSummary(summary, onAddWeight)
+    healthBook()
     PetAdoptionChecklistCard(
         petId = petId,
         checklist = checklist,

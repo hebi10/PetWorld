@@ -14,11 +14,13 @@ import com.haebi.petworld.data.EliminationKind
 import com.haebi.petworld.data.StoolCondition
 import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.room.CareEntity
+import com.haebi.petworld.data.room.HealthEntryEntity
 import com.haebi.petworld.data.room.HiddenSuggestionEntity
 import com.haebi.petworld.data.room.OccurrenceEntity
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
 import com.haebi.petworld.data.room.RoutineEntity
+import com.haebi.petworld.data.validateHealthData
 import com.haebi.petworld.data.validateRoutineData
 import com.haebi.petworld.data.validationError
 import com.haebi.petworld.ui.theme.ThemeMode
@@ -55,6 +57,9 @@ data class BackupPreview internal constructor(
     val currentVaccinationCount: Int = 0,
     val photoCount: Int = 0,
     val currentPhotoCount: Int = 0,
+    val healthCount: Int = 0,
+    val currentHealthCount: Int = 0,
+    internal val currentHealthFingerprint: String? = null,
 )
 
 /**
@@ -86,7 +91,10 @@ class PetWorldBackupRestorer(
 
     private suspend fun BackupPreview.withCurrentCounts(): BackupPreview = database.withTransaction {
         val pets = database.petDao().list()
+        val health = database.healthDao().listAll()
         copy(
+            currentHealthCount = health.size,
+            currentHealthFingerprint = health.snapshotFingerprint(),
             currentPetCount = pets.size,
             currentArchivedPetCount = pets.count { it.isArchived },
             currentVaccinationCount = pets.count { it.nextVaccinationDate != null },
@@ -95,6 +103,16 @@ class PetWorldBackupRestorer(
             currentRoutineCount = database.routineDao().routines().size,
             currentOccurrenceCount = database.routineDao().occurrences().size,
         )
+    }
+
+    // Editing a dose or a visit need not change the row count. Do not overwrite an unseen edit.
+    private fun List<HealthEntryEntity>.snapshotFingerprint(): String? {
+        if (isEmpty()) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+        sortedBy { it.id }.forEach { row ->
+            digest.update(row.backupJson().toString().toByteArray(Charsets.UTF_8))
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     suspend fun restoreFromStream(
@@ -228,7 +246,7 @@ class PetWorldBackupRestorer(
             ?: error("지원하지 않는 테마 설정입니다.")
         val selected = settings.nullableString("selectedPetId")
         require(selected == null || selected in ids) { "선택된 반려동물이 없습니다." }
-        val referenced = backupPhotoReferences(pets, entries)
+        val referenced = backupPhotoReferences(pets, entries, data.rows.health)
         require(referenced.all(backupPhotoName::matches)) { "잘못된 사진 파일명이 있습니다." }
         require(referenced == files.keys.filter { it.startsWith("photos/") }
             .map { it.removePrefix("photos/") }.toSet()) { "참조 사진 구성이 일치하지 않습니다." }
@@ -239,6 +257,7 @@ class PetWorldBackupRestorer(
                 createdAtMillis = manifest.optLong("createdAt").takeIf { it > 0L },
                 petNames = pets.map { it.name },
                 recordCount = entries.size,
+                healthCount = data.rows.health.size,
                 archivedPetCount = pets.count { it.isArchived },
                 vaccinationCount = pets.count { it.nextVaccinationDate != null },
                 routineCount = data.rows.routines.size,
@@ -311,7 +330,7 @@ class PetWorldBackupRestorer(
             if (!completed && rollbackSafe) newPhotos.forEach { it.delete() }
         }
         if (createJournal) {
-            val retired = backupPhotoReferences(oldRecords.pets, oldRecords.entries) - archive.photos.keys
+            val retired = backupPhotoReferences(oldRecords.pets, oldRecords.entries, oldRecords.health) - archive.photos.keys
             deleteBackupPhotos(photoDirectory, retired)
         }
     }
@@ -354,6 +373,7 @@ class PetWorldBackupRestorer(
         var version: Int? = null
         var pets: List<PetEntity>? = null
         var entries: List<CareEntity>? = null
+        var health: List<HealthEntryEntity>? = null
         var routines: List<RoutineEntity>? = null
         var occurrences: List<OccurrenceEntity>? = null
         var hidden: List<HiddenSuggestionEntity>? = null
@@ -370,6 +390,7 @@ class PetWorldBackupRestorer(
                 }
                 "pets" -> pets = reader.readObjects { toPet(schema) }
                 "careEntries" -> entries = reader.readObjects { toCare() }
+                "healthEntries" -> health = reader.readObjects { toHealth() }
                 "routines" -> routines = reader.readObjects { toRoutine() }
                 "occurrences" -> occurrences = reader.readObjects { toOccurrence() }
                 "hiddenSuggestions" -> hidden = reader.readObjects {
@@ -387,10 +408,13 @@ class PetWorldBackupRestorer(
         } else {
             require(routines == null && occurrences == null && hidden == null)
         }
+        require((schema >= 5) == (health != null))
         val rows = BackupRows(
             requireNotNull(pets), requireNotNull(entries), routines.orEmpty(), occurrences.orEmpty(), hidden.orEmpty(),
+            health.orEmpty(),
         )
         validateRoutineData(rows.pets, rows.routines, rows.occurrences, rows.hidden)
+        validateHealthData(rows.pets, rows.health)
         ArchiveData(rows, requireNotNull(settings))
     }
 
@@ -424,6 +448,19 @@ class PetWorldBackupRestorer(
         }
         endObject()
         return fields
+    }
+
+    private fun JSONObject.toHealth(): HealthEntryEntity {
+        require(has("photoFile"))
+        return HealthEntryEntity(
+            id = requiredString("id"),
+            petId = requiredString("petId"),
+            kind = requiredString("kind"),
+            date = requiredString("date").also { LocalDate.parse(it) },
+            title = requiredString("title"),
+            detail = requiredString("detail"),
+            photoFile = nullableString("photoFile"),
+        )
     }
 
     private fun JSONObject.toRoutine(): RoutineEntity {

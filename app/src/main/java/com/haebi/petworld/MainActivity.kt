@@ -132,6 +132,8 @@ class MainActivity : ComponentActivity() {
                             PetWorldApp(
                                 themeMode = themeMode,
                                 petState = state,
+                                observeHealth = viewModel::observeHealth,
+                                saveHealth = viewModel::saveHealth,
                                 routines = viewModel.routineState.collectAsStateWithLifecycle().value,
                                 recent = viewModel.recent.collectAsStateWithLifecycle().value,
                                 onChange = viewModel::changeRoutine,

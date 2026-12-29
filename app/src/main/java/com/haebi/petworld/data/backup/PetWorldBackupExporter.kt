@@ -9,6 +9,7 @@ import com.haebi.petworld.data.room.OccurrenceEntity
 import com.haebi.petworld.data.room.PetEntity
 import com.haebi.petworld.data.room.PetWorldDatabase
 import com.haebi.petworld.data.room.RoutineEntity
+import com.haebi.petworld.data.validateHealthData
 import com.haebi.petworld.data.validateRoutineData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -27,7 +28,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-internal const val BACKUP_SCHEMA_VERSION = 4
+internal const val BACKUP_SCHEMA_VERSION = 5
 
 /**
  * Creates a password-encrypted logical Room snapshot with referenced photos and settings.
@@ -59,12 +60,13 @@ class PetWorldBackupExporter(
         val (pets, entries) = rows
         require(pets.all { it.speciesDetail == it.speciesDetail.trim() && it.speciesDetail.length <= 60 })
         validateRoutineData(pets, rows.routines, rows.occurrences, rows.hidden)
+        validateHealthData(pets, rows.health)
         val themeMode = preferences.themeMode.first().name
         val selectedPetId = preferences.selectedPetId.first()?.takeIf { selected ->
             pets.any { it.id == selected }
         }
 
-        val referencedPhotos = backupPhotoReferences(pets, entries).sorted()
+        val referencedPhotos = backupPhotoReferences(pets, entries, rows.health).sorted()
         val photoDirectory = File(context.filesDir, "pet_photos")
         val photos = referencedPhotos.map { name ->
             require(backupPhotoName.matches(name)) {
@@ -74,6 +76,9 @@ class PetWorldBackupExporter(
             if (!file.isFile || !file.canRead() || file.length() == 0L) {
                 val owner = pets.firstOrNull { it.photoFile == name }
                 val record = if (owner == null) entries.firstOrNull { it.photoFile == name } else null
+                if (owner == null && record == null && rows.health.any { it.photoFile == name }) {
+                    throw BackupProblem("건강수첩의 사진을 읽을 수 없습니다. 해당 기록에서 사진을 다시 선택하거나 첨부를 해제해 주세요.")
+                }
                 val pet = owner ?: pets.firstOrNull { it.id == record?.petId }
                     ?: throw BackupProblem("사진에 연결된 반려동물 정보를 확인해 주세요.")
                 val source = if (record == null) "프로필" else "관찰 기록"
@@ -143,6 +148,9 @@ class PetWorldBackupExporter(
                 writer.endArray()
                 writer.name("careEntries").beginArray()
                 rows.entries.forEach { writer.writeFields(careJson(it)) }
+                writer.endArray()
+                writer.name("healthEntries").beginArray()
+                rows.health.forEach { writer.writeFields(it.backupJson()) }
                 writer.endArray()
                 writer.name("routines").beginArray()
                 rows.routines.forEach { writer.writeFields(routineJson(it)) }

@@ -280,6 +280,7 @@ private fun RestoreConfirmationDialog(state: PetBackupUiState, stage: BackupStag
                 item { Text("반려동물  ${preview.currentPetCount}마리 → ${preview.petNames.size}마리") }
                 item { Text("보관 중  ${preview.currentArchivedPetCount}마리 → ${preview.archivedPetCount}마리") }
                 item { Text("생활 기록  ${preview.currentRecordCount}건 → ${preview.recordCount}건") }
+                item { Text("건강수첩  ${preview.currentHealthCount}건 → ${preview.healthCount}건") }
                 item { Text("사진  ${preview.currentPhotoCount}장 → ${preview.photoCount}장") }
                 item { Text("접종일  ${preview.currentVaccinationCount}건 → ${preview.vaccinationCount}건") }
                 item { Text("돌봄 일정  ${preview.currentRoutineCount}건 → ${preview.routineCount}건") }

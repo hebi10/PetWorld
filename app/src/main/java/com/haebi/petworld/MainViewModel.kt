@@ -9,6 +9,9 @@ import com.haebi.petworld.data.backup.PetWorldRecoveryJournal
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.haebi.petworld.data.HealthChange
+import com.haebi.petworld.data.HealthRepository
+import com.haebi.petworld.data.HealthState
 import com.haebi.petworld.data.RoutineChange
 import com.haebi.petworld.data.RoutineRepository
 import com.haebi.petworld.data.RoutineState
@@ -100,6 +103,19 @@ class MainViewModel(
     private val care: CareRepository,
 ) : ViewModel() {
     private val database = PetWorldDatabase.get(appContext)
+    private val health = HealthRepository(database)
+    internal fun observeHealth(petId: String): Flow<HealthState> =
+        database.healthDao().watch(petId).map { HealthState(petId, it, ready = true) }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(HealthState(petId, failed = true))
+            }
+
+    internal suspend fun saveHealth(change: HealthChange): Result<Unit> = resultUnlessCancelled {
+        check(!restoring.value && !recoveryBlocked.value)
+        health.save(change)
+    }
+
     private val routines = RoutineRepository(database)
     private val routineRetry = MutableStateFlow(0)
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
