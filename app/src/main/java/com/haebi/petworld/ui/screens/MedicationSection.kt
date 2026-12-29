@@ -33,6 +33,7 @@ internal fun MedicationToday(entries: List<HealthEntryEntity>, now: LocalDateTim
 
 @Composable
 internal fun MedicationSection(
+    retryRoutines: () -> Unit,
     pet: PetProfile, book: HealthState, routines: RoutineState, now: LocalDateTime,
     save: suspend (HealthChange) -> Result<Unit>,
 ) {
@@ -51,7 +52,7 @@ internal fun MedicationSection(
         plans.forEach { plan ->
             key(plan.id) {
                 HorizontalDivider()
-                PrescriptionDetails(pet, plan, book.entries, routines, now, save)
+                PrescriptionDetails(pet, plan, book.entries, routines, now, save, retryRoutines)
             }
         }
     }
@@ -62,12 +63,13 @@ internal fun MedicationSection(
 private fun PrescriptionDetails(
     pet: PetProfile, plan: HealthEntryEntity, entries: List<HealthEntryEntity>,
     routines: RoutineState, now: LocalDateTime, save: suspend (HealthChange) -> Result<Unit>,
+    retryRoutines: () -> Unit,
 ) {
     val rx = remember(plan) { plan.prescription() }
     val today = now.toLocalDate().toString()
     val stopped = rx.stopped.isNotEmpty()
     val ended = stopped || rx.end < today
-    val armed = routines.rows.any { it.id.startsWith(plan.alarmPrefix()) && it.confirmed && !it.paused }
+    val reminder = routines.healthReminder { it.id.startsWith(plan.alarmPrefix()) }
     val history = remember(plan, entries, now) { doseHistory(plan, entries, now) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var expand by rememberSaveable { mutableStateOf(false) }
@@ -85,7 +87,7 @@ private fun PrescriptionDetails(
         stopped -> Text("중단  ${rx.stopped.replace('T', ' ')}")
         ended -> Text("기간 종료")
         else -> {
-            Text(if (armed && reminderAllowed()) "알림 켜짐" else "알림 꺼짐")
+            Text(healthReminderLabel(reminder, routines.failed))
             Row {
                 TextButton(onClick = { settings = true }) { Text("알림 설정") }
                 TextButton(onClick = { stop = true }) { Text("처방 중단") }
@@ -124,10 +126,14 @@ private fun PrescriptionDetails(
         DoseEditor(pet, plan, slot, save) { selected = null }
     }
     if (settings) {
-        var enabled by remember { mutableStateOf(armed) }
-        HealthDialog("투약 알림", { settings = false }, { save(HealthChange(plan, plan, notify = enabled)) }) {
-            Text("${plan.title} · ${rx.times.joinToString()}")
-            HealthReminder(enabled) { enabled = it }
+        if (reminder == null) {
+            HealthReminderUnavailableDialog(routines.failed, retryRoutines) { settings = false }
+        } else {
+            var enabled by remember { mutableStateOf(reminder.enabled) }
+            HealthDialog("투약 알림", { settings = false }, { save(HealthChange(plan, plan, notify = enabled)) }) {
+                Text("${plan.title} · ${rx.times.joinToString()}")
+                HealthReminder(enabled) { enabled = it }
+            }
         }
     }
     if (stop) AlertDialog(

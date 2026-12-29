@@ -18,6 +18,7 @@ internal enum class HealthTopic(val label: String) {
 
 @Composable
 internal fun PreventionSection(
+    retryRoutines: () -> Unit,
     pet: PetProfile, book: HealthState, routines: RoutineState, today: LocalDate,
     store: PetPhotoStore, records: List<CareEntity>, save: suspend (HealthChange) -> Result<Unit>,
 ) {
@@ -42,11 +43,13 @@ internal fun PreventionSection(
             val event = item.prevention()
             val pending = event.status == "예정"
             val status = if (pending && item.date < today.toString()) "실시 여부 확인" else event.status
-            val alert = routines.rows.firstOrNull { it.id.startsWith(item.alarmPrefix()) && !it.paused }
             HorizontalDivider()
             Text("${event.category} · ${item.title} ${event.dose}".trim(), style = MaterialTheme.typography.titleMedium)
             Text("$status  ${item.date}" + if (pending) "  ${event.time}" else "")
-            if (pending) Text(if (alert?.confirmed == true && reminderAllowed()) "알림 켜짐" else "알림 꺼짐")
+            if (pending) {
+                val reminder = routines.healthReminder { it.id == item.alarmPrefix() + "0" }
+                Text(healthReminderLabel(reminder, routines.failed))
+            }
             if (event.status == "실시") {
                 val measures = records.filter { it.petId == pet.id && it.weightGrams != null &&
                     it.localDate().toString() == item.date }
@@ -69,10 +72,19 @@ internal fun PreventionSection(
         val old = list.find { it.id == id }
         val transfer = legacy.takeIf { id == "legacy" }
         if (id == "new" || old != null || transfer != null) key(id) {
-            val alertId = old?.alarmPrefix()?.plus("0") ?: vaccineId(pet.id)
-            val alert = routines.rows.find { it.id == alertId && !it.paused && id != "new" }
-            PreventionEditor(pet, old, transfer, today, alert?.confirmed == true, alert?.time, store,
-                save, { editId = null })
+            val alarmId = when {
+                transfer != null -> vaccineId(pet.id)
+                old != null && old.prevention().status == "예정" -> old.alarmPrefix() + "0"
+                else -> null
+            }
+            val reminder = if (alarmId == null) HealthReminderState()
+                else routines.healthReminder { it.id == alarmId }
+            if (reminder == null) {
+                HealthReminderUnavailableDialog(routines.failed, retryRoutines) { editId = null }
+            } else {
+                PreventionEditor(pet, old, transfer, today, reminder.enabled, reminder.time, store,
+                    save, { editId = null })
+            }
         }
     }
 }

@@ -852,11 +852,14 @@ internal fun PetWorldApp(
                                                 HealthTopic.REPORT -> VisitSummarySection(
                                                     current, book.entries, records, today, photoStore, { careDetailId = it })
                                                 HealthTopic.MEDS -> MedicationSection(
+                                                    retryRoutines,
                                                     current, book, routines, now.atZone(zone).toLocalDateTime(), saveHealth)
                                                 HealthTopic.CLINIC -> ClinicalSection(
+                                                    retryRoutines,
                                                     current, book, routines, records, today, photoStore, saveHealth,
                                                     pendingSymptom == current.id, { pendingSymptom = null })
                                                 HealthTopic.PREVENTION_BOOK -> PreventionSection(
+                                                    retryRoutines,
                                                     current, book, routines, today, photoStore, records, saveHealth)
                                             }
                                         }
