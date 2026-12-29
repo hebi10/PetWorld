@@ -2,6 +2,13 @@ package com.haebi.petworld.ui.theme
 
 import androidx.compose.ui.unit.dp
 
+internal object PetCorners {
+    val label = 6.dp
+    val control = 12.dp
+    val group = 16.dp
+    val sheet = 20.dp
+}
+
 object PetSpacing {
     val xSmall = 4.dp
     val small = 8.dp

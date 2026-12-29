@@ -1,5 +1,13 @@
 package com.haebi.petworld.ui.icons
 
+import com.haebi.petworld.data.CareType
+import androidx.compose.material.icons.outlined.RiceBowl
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.ListAlt
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
@@ -39,8 +47,6 @@ import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
@@ -49,7 +55,6 @@ import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Vaccines
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.WaterDrop
-import androidx.compose.material.icons.outlined.Wc
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
@@ -66,9 +71,9 @@ object PetIcons {
 
     // Pet-specific records
     val Profile: ImageVector = Icons.Outlined.Pets
-    val Food: ImageVector = Icons.Outlined.Restaurant
+    val Food: ImageVector = Icons.Outlined.RiceBowl
     val Water: ImageVector = Icons.Outlined.WaterDrop
-    val Elimination: ImageVector = Icons.Outlined.Wc
+    val Elimination: ImageVector = Icons.Outlined.CleaningServices
     val Activity: ImageVector = Icons.Outlined.DirectionsWalk
     val Sleep: ImageVector = Icons.Outlined.Bedtime
     val Weight: ImageVector = Icons.Outlined.MonitorWeight
@@ -116,5 +121,17 @@ object PetIcons {
     val Logout: ImageVector = Icons.Outlined.Logout
 
     val navigation = listOf(Home, Records, Health, Statistics, More)
-    val daily = listOf(Food, Water, Elimination, Activity, Weight)
+    val selectedNavigation = listOf(
+        Icons.Filled.Home, Icons.Filled.ListAlt, Icons.Filled.Favorite,
+        Icons.Filled.Insights, Icons.Filled.MoreHoriz,
+    )
+    val careOptions = listOf(
+        CareType.FOOD to Food,
+        CareType.WATER to Water,
+        CareType.ELIMINATION to Elimination,
+        CareType.ACTIVITY to Activity,
+        CareType.WEIGHT to Weight,
+    )
+    val daily = careOptions.map { it.second }
+    fun forRecord(type: CareType): ImageVector = careOptions.first { it.first == type }.second
 }

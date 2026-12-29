@@ -1,5 +1,8 @@
 package com.haebi.petworld.ui.screens
 
+import com.haebi.petworld.ui.icons.PetIcons
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -48,6 +51,7 @@ internal fun TodayCare(
     profiles: List<PetProfile>, selectedId: String?, state: RoutineState, allDue: List<CareDue>, today: LocalDate,
     onManage: () -> Unit, onRetry: () -> Unit, onChange: ChangeRoutine,
     onEdit: (RoutineEntity) -> Unit, onRecord: (String) -> Unit,
+    onFirstSchedule: () -> Unit,
 ) {
     val ids = selectedId?.let { listOf(it) } ?: profiles.map { it.id }
     val due = allDue.filter { it.routine.petId in ids }
@@ -77,16 +81,32 @@ internal fun TodayCare(
             state.failed -> PetSecondaryButton("일정 다시 불러오기", onRetry)
             !state.ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
             scheduled.isEmpty() -> {
-                Text(when {
-                    done.isNotEmpty() && done.all { it.status == "DONE" } -> "오늘 할 일을 모두 마쳤어요."
-                    done.isNotEmpty() -> "오늘 남은 할 일이 없어요."
-                    next != null -> "오늘 예정된 돌봄이 없어요."
-                    else -> "필요한 돌봄을 골라 일정을 만들어 보세요."
-                }, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (next != null) {
-                    val pet = profiles.first { it.id == next.routine.petId }
-                    Text("다음 · ${next.localTime().format(datedTime)} · ${pet.identity(profiles)} · ${next.routine.title}",
-                        style = MaterialTheme.typography.bodyMedium)
+                val hasPlan = state.rows.any { it.petId in ids }
+                val finished = done.isNotEmpty()
+                val first = !finished && next == null && !hasPlan
+                val largeText = LocalDensity.current.fontScale >= 1.3f
+                val note = when {
+                    finished && done.all { it.status == "DONE" } -> "오늘 할 일을 모두 마쳤어요."
+                    finished -> "오늘 남은 할 일이 없어요."
+                    first -> "아직 돌봄 일정이 없어요."
+                    else -> "오늘 예정된 돌봄이 없어요."
+                }
+                Column(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.large)
+                        .padding(horizontal = PetSpacing.medium, vertical = PetSpacing.small),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
+                ) {
+                    if (!largeText && !finished) Icon(PetIcons.Calendar, contentDescription = null)
+                    Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (first) {
+                        PetPrimaryButton("첫 돌봄 만들기", onFirstSchedule)
+                    } else if (next != null) {
+                        val pet = profiles.first { it.id == next.routine.petId }
+                        Text("다음 · ${next.localTime().format(datedTime)} · ${pet.identity(profiles)} · ${next.routine.title}",
+                            style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = { onEdit(next.routine) }) { Text("다음 일정 보기") }
+                    }
                 }
             }
             else -> {
@@ -132,7 +152,8 @@ private fun DueRow(
         opened = false
     }
     val label = item.localTime().format(shortTime)
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.large)
+        .padding(horizontal = PetSpacing.medium, vertical = PetSpacing.small),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button,
             onClickLabel = "메모, 미루기와 건너뛰기") { opened = true }) {
@@ -144,7 +165,6 @@ private fun DueRow(
         TextButton(onClick = { opened = true }, enabled = !saving) { Text("미루기") }
         PetPrimaryButton("완료", { mark("DONE") }, enabled = !saving)
     }
-    HorizontalDivider()
     if (opened) AlertDialog(
         onDismissRequest = { opened = false },
         title = { Text(routine.title) },
