@@ -90,6 +90,7 @@ import com.haebi.petworld.data.isHealthAlarm
 import com.haebi.petworld.data.prevention
 import com.haebi.petworld.data.PREVENTION
 import com.haebi.petworld.data.MEDICINE
+import com.haebi.petworld.ui.screens.VisitSummarySection
 import com.haebi.petworld.ui.screens.MedicationSection
 import com.haebi.petworld.ui.screens.MedicationToday
 import com.haebi.petworld.data.VISIT
@@ -847,6 +848,8 @@ internal fun PetWorldApp(
                                             }
                                             when (topic) {
                                                 HealthTopic.GROWTH -> Unit
+                                                HealthTopic.REPORT -> VisitSummarySection(
+                                                    current, book.entries, records, today, photoStore, { careDetailId = it })
                                                 HealthTopic.MEDS -> MedicationSection(
                                                     current, book, routines, now.atZone(zone).toLocalDateTime(), saveHealth)
                                                 HealthTopic.CLINIC -> ClinicalSection(

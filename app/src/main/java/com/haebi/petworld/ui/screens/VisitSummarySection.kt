@@ -1,0 +1,197 @@
+package com.haebi.petworld.ui.screens
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import com.haebi.petworld.data.*
+import com.haebi.petworld.data.room.CareEntity
+import com.haebi.petworld.data.room.HealthEntryEntity
+import com.haebi.petworld.ui.components.*
+import com.haebi.petworld.ui.theme.PetSpacing
+import java.time.LocalDate
+
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
+import java.time.LocalDateTime
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun VisitSummarySection(
+    pet: PetProfile, entries: List<HealthEntryEntity>, records: List<CareEntity>, today: LocalDate,
+    photoStore: PetPhotoStore, viewCare: (String) -> Unit,
+) {
+    var days by rememberSaveable { mutableIntStateOf(30) }
+    var from by rememberSaveable { mutableStateOf(today.minusDays(29).toString()) }
+    var to by rememberSaveable { mutableStateOf(today.toString()) }
+    var selected by rememberSaveable { mutableStateOf(ReportPart.entries.filter { it != ReportPart.UPCOMING }.map { it.name }) }
+    var preview by remember(pet, entries, records) { mutableStateOf<VisitSummary?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+        Text("진료 전 확인", style = MaterialTheme.typography.titleLarge)
+        Text("${pet.name}의 기록만 포함해요. 미리보기에서 내용을 확인한 뒤 PDF로 저장할 수 있어요.")
+        PetSegmentedOptions(listOf(7, 30, 90, 0), days, { if (it == 0) "직접" else "${it}일" }, enabled = !busy) {
+            days = it
+            if (it > 0) {
+                from = today.minusDays(it - 1L).toString()
+                to = today.toString()
+            }
+        }
+        if (days == 0) {
+            HealthDate("시작일", from, { from = it })
+            HealthDate("종료일", to, { to = it })
+        } else Text("$from ~ $to")
+        Text("포함할 기록", style = MaterialTheme.typography.titleMedium)
+        ReportPart.entries.chunked(2).forEach { parts ->
+            Row(horizontalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                parts.forEach { option ->
+                    val active = option.name in selected
+                    FilterChip(selected = active, enabled = !busy, modifier = Modifier.weight(1f),
+                        onClick = { selected = if (active) selected - option.name else selected + option.name },
+                        label = { Text((if (active) "✓ " else "") + option.label) })
+                }
+            }
+        }
+        if (ReportPart.UPCOMING.name in selected) {
+            Text("다음 일정은 조회 기간과 별도로 선택한 예방·진료의 오늘 이후 예정 10건을 표시해요.")
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        PetPrimaryButton(if (busy) "준비 중" else "요약 만들기", {
+            error = null
+            when {
+                from > to || to > today.toString() -> error = "시작일부터 오늘까지의 기간을 선택해 주세요."
+                selected.none { it != ReportPart.UPCOMING.name } -> error = "포함할 기록을 하나 이상 선택해 주세요."
+                else -> {
+                    busy = true
+                    val options = ReportScope(LocalDate.parse(from), LocalDate.parse(to), selected.map { ReportPart.valueOf(it) }.toSet())
+                    scope.launch {
+                        try {
+                            preview = withContext(Dispatchers.Default) {
+                                visitSummary(pet, records, entries, options, LocalDateTime.now())
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            error = "기록을 읽지 못했어요. 날짜와 기록을 확인한 뒤 다시 시도해 주세요."
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            }
+        }, Modifier.fillMaxWidth(), !busy)
+        FollowUpHistory(entries, records)
+    }
+    preview?.let { report ->
+        var originals by remember { mutableStateOf(false) }
+        var source by remember { mutableStateOf<HealthEntryEntity?>(null) }
+        var writing by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!writing) preview = null },
+            title = { Text("진료 요약 미리보기") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                    PetSegmentedOptions(listOf(false, true), originals, { if (it) "원본 보기" else "저장할 내용" },
+                        enabled = !writing) { originals = it }
+                    LazyColumn(Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                        if (originals) {
+                            item { Text("원본과 사진은 PDF에 첨부되지 않아요.") }
+                            items(report.sources) { entry ->
+                                TextButton(onClick = { source = entry }) { Text("${entry.date} · ${entry.title}") }
+                            }
+                            items(report.records) { row ->
+                                TextButton(onClick = { preview = null; viewCare(row.id) }) {
+                                    Text("${row.displayDateTime()} · ${row.displayValue()}")
+                                }
+                            }
+                        } else items(report.lines) { value ->
+                            Text(value.removePrefix("■ "), style = if (value.startsWith("■ "))
+                                MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (!originals) HealthPdfExport(report.lines, true) { writing = it }
+                }
+            },
+            confirmButton = { TextButton(onClick = { preview = null }, enabled = !writing) { Text("닫기") } },
+        )
+        source?.let { row -> HealthOriginal(row, photoStore) { source = null } }
+    }
+}
+
+@Composable
+private fun HealthOriginal(row: HealthEntryEntity, store: PetPhotoStore, close: () -> Unit) {
+    AlertDialog(onDismissRequest = close, title = { Text(row.title) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+            Text(row.date)
+            val values = when (row.kind) {
+                VISIT -> row.visit().run { listOf(category, status, clinic, reason, assessment, tests, prescription, followUp) }
+                SYMPTOM -> row.symptom().run { listOf(time, note, duration, frequency) }
+                PREVENTION -> row.prevention().run { listOf(category, status, dose, clinic, memo) }
+                MEDICINE -> row.prescription().run { listOf(method, times.joinToString(), end, stopped) }
+                else -> emptyList()
+            }
+            values.filter { it.isNotBlank() }.forEach { Text(it) }
+            row.photoFile?.let { ObservationPhoto(store, it, "기록에 첨부한 사진") }
+        }
+    }, confirmButton = { TextButton(onClick = close) { Text("원본 닫기") } })
+}
+
+// Group only explicitly linked visits. A matching title alone does not establish a diagnosis.
+@Composable
+private fun FollowUpHistory(entries: List<HealthEntryEntity>, records: List<CareEntity>) {
+    val visits = remember(entries) { entries.filter { it.kind == VISIT }.sortedByDescending { it.date } }
+    if (visits.isEmpty()) return
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val current = visits.find { it.id == selected } ?: visits.first()
+    val chain = remember(current, visits) {
+        val related = mutableSetOf(current.id)
+        val graph = mutableMapOf<String, MutableList<String>>()
+        val ids = visits.mapTo(hashSetOf()) { it.id }
+        visits.forEach { visit ->
+            visit.visit().links.filter { it in ids }.forEach { previous ->
+                graph.getOrPut(previous) { mutableListOf() }.add(visit.id)
+                graph.getOrPut(visit.id) { mutableListOf() }.add(previous)
+            }
+        }
+        val queue = ArrayDeque(related)
+        while (queue.isNotEmpty()) graph[queue.removeFirst()].orEmpty().forEach {
+            if (related.add(it)) queue.addLast(it)
+        }
+        visits.filter { it.id in related }
+    }
+    HorizontalDivider()
+    Text("장기 관리 · 진료별 경과", style = MaterialTheme.typography.titleLarge)
+    Text("연결한 진료의 검사와 처방을 전체 기간에서 비교해요. 이 화면은 PDF에 추가되지 않아요.")
+    LazyColumn(Modifier.heightIn(max = 160.dp)) {
+        items(visits) { row ->
+            TextButton(onClick = { selected = row.id }) {
+                Text((if (row == current) "✓ " else "") + "${row.date}  ${row.title} · ${row.visit().status}")
+            }
+        }
+    }
+    chain.forEach { row ->
+        val visit = row.visit()
+        Text("${row.date}  ${row.title}", style = MaterialTheme.typography.titleMedium)
+        if (visit.tests.isNotBlank()) Text("검사  ${visit.tests}")
+        if (visit.assessment.isNotBlank()) Text("병원 설명  ${visit.assessment}")
+        if (visit.prescription.isNotBlank()) Text("처방  ${visit.prescription}")
+        if (visit.followUp.isNotBlank()) Text("재진  ${visit.followUp}")
+        entries.filter { it.kind == MEDICINE && it.prescription().visitId == row.id }.forEach {
+            val rx = it.prescription()
+            Text("${it.title}  ${it.date} ~ ${rx.stopped.ifEmpty { rx.end }}")
+        }
+        records.filter { it.petId == row.petId && it.id in visit.careIds }.forEach {
+            Text("${it.localDate()} · ${it.displayValue()}")
+        }
+    }
+}
