@@ -213,7 +213,8 @@ private suspend fun exportHealthPdf(context: Context, uri: Uri, lines: List<Stri
 internal suspend fun writeHealthPdf(lines: List<String>, open: () -> java.io.OutputStream): Int =
     withContext(Dispatchers.IO) {
         val job = currentCoroutineContext()
-        PdfDocument().use { pdf ->
+        val pdf = PdfDocument()
+        try {
             val pages = HealthPdfPages(pdf)
             try {
                 lines.forEachIndexed { index, line ->
@@ -226,5 +227,7 @@ internal suspend fun writeHealthPdf(lines: List<String>, open: () -> java.io.Out
             job.ensureActive()
             open().use { pdf.writeTo(it) }
             pdf.pages.size
+        } finally {
+            pdf.close()
         }
     }
