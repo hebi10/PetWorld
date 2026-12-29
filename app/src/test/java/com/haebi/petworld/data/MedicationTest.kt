@@ -31,6 +31,13 @@ class MedicationTest {
         assertTrue(runCatching { doseRow(plan, "2026-02-04T08:00", "실시", slots.first(), "", "") }.isFailure)
     }
 
+    @Test fun aDamagedCorrectionHistoryMustNotBeSilentlyDropped() {
+        val entry = doseRow(plan, plan.slots().first(), "건너뜀", "", "보호자", "")
+        val damaged = entry.copy(detail = org.json.JSONObject(entry.detail)
+            .put("corrections", org.json.JSONArray().put(org.json.JSONObject())).toString())
+        assertTrue(runCatching { validateDoses(listOf(plan, damaged)) }.isFailure)
+    }
+
     @Test fun noAlertsOutsideRangeOrAfterStop() {
         val rows = healthSchedules(plan, true)
         val zone = ZoneId.of("Asia/Seoul")
