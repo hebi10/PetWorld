@@ -808,6 +808,7 @@ internal fun PetWorldApp(
                                             when (topic) {
                                                 HealthTopic.GROWTH -> Unit
                                                 HealthTopic.PREVENTION_BOOK -> PreventionSection(
+                                                    retryRoutines,
                                                     current, book, routines, today, photoStore, saveHealth)
                                             }
                                         }
