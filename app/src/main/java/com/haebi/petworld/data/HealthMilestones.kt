@@ -16,9 +16,13 @@ internal fun healthMilestones(petId: String, rows: List<HealthEntryEntity>): Lis
             PREVENTION -> row.prevention().run { if (status == "실시") event(category) }
             VISIT -> event(row.visit().category)
             MEDICINE -> {
-                event("처방 시작")
                 val stopped = row.prescription().stopped
-                if (stopped.isNotEmpty()) event("처방 중단", stopped.take(10))
+                if (stopped.isNotEmpty() && stopped.take(10) < row.date) {
+                    event("시작 전 취소", stopped.take(10))
+                } else {
+                    event("처방 시작")
+                    if (stopped.isNotEmpty()) event("처방 중단", stopped.take(10))
+                }
             }
         }
     }

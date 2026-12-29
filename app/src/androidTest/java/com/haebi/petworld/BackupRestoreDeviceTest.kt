@@ -1,5 +1,6 @@
 package com.haebi.petworld
 
+import com.haebi.petworld.data.DETAIL_HEADING
 import com.haebi.petworld.data.LabReading
 import com.haebi.petworld.data.corrections
 import android.content.Context
@@ -131,6 +132,17 @@ class BackupRestoreDeviceTest {
         photo.delete()
         assertFalse(PetWorldRecoveryJournal(context).hasPending())
     }
+    }
+
+    @Test fun healthReportStartsDetailsOnTheSecondPage() {
+        val stream = ByteArrayOutputStream()
+        val pages = runBlocking {
+            com.haebi.petworld.ui.screens.writeHealthPdf(
+                listOf("나비의 진료 요약", "기간", "최근 변화", DETAIL_HEADING, "체중 상세")
+            ) { stream }
+        }
+        assertEquals(2, pages)
+        assertTrue(stream.size() > 0)
     }
 
     @Test fun healthReportRendersLongKoreanTextAcrossPages() {

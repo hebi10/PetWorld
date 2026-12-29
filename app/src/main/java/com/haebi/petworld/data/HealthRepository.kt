@@ -17,6 +17,7 @@ internal data class HealthChange(
     val legacyDate: String? = null,
     val correctionReason: String? = null,
     val linkFrom: HealthEntryEntity? = null,
+    val reminderEdited: Boolean = false,
 )
 
 internal data class HealthState(
@@ -152,11 +153,13 @@ internal class HealthRepository(
             dao.put(entry)
             // Linking an existing booking changes only its parent, including after a restore.
             val linkedExisting = change.linkFrom != null && original != null
-            if (!linkedExisting && entry.kind in setOf(PREVENTION, VISIT, MEDICINE)) updateAlarms(entry, change.notify)
+            if (!linkedExisting && entry.kind in setOf(PREVENTION, VISIT, MEDICINE)) {
+                updateAlarms(entry, change.notify, change.reminderEdited || entry.kind == MEDICINE)
+            }
         }
     }
 
-    private suspend fun updateAlarms(entry: HealthEntryEntity, notify: Boolean) {
+    private suspend fun updateAlarms(entry: HealthEntryEntity, notify: Boolean, reminderEdited: Boolean) {
         val routine = db.routineDao()
         val schedules = healthSchedules(entry, notify)
         val old = routine.routines().filter { it.id.startsWith(entry.alarmPrefix()) }
@@ -174,7 +177,7 @@ internal class HealthRepository(
                     it.routineId == row.id && it.petId == row.petId && it.scheduledAt == key && it.status == "PENDING"
                 }?.let { routine.putOccurrence(it.copy(notifiedAt = null, snoozeUntil = null)) }
             }
-            routine.putRoutine(row)
+            routine.putRoutine(row.keepPendingConsent(previous, reminderEdited))
         }
     }
 }

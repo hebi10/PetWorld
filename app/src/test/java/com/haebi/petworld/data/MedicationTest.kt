@@ -61,6 +61,26 @@ class MedicationTest {
         assertEquals(5, history.count { it.state == "미확인" })
     }
 
+    @Test fun nextSlotAndFourCountsReconcileEvenAfterCorrection() {
+        val slots = plan.slots()
+        val first = doseRow(plan, slots.first(), "실시", slots.first(), "", "")
+        val skipped = doseRow(plan, slots[1], "건너뜀", "", "", "")
+        val at = LocalDateTime.parse("2026-02-02T18:00")
+        val progress = doseProgress(doseHistory(plan, listOf(first, skipped), at))
+        assertEquals(6, progress.total)
+        assertEquals(1, progress.done)
+        assertEquals(1, progress.skipped)
+        assertEquals(1, progress.missing)
+        assertEquals(3, progress.planned)
+        assertEquals(slots[2], progress.lastUnconfirmed)
+        assertEquals(slots[3], progress.next)
+        val second = doseRow(plan, slots[1], "실시", slots[1], "", "").correcting(skipped, "확인")
+        val corrected = doseProgress(doseHistory(plan, listOf(first, second), at))
+        assertEquals(6, corrected.total)
+        assertEquals(2, corrected.done)
+        assertEquals(0, corrected.skipped)
+    }
+
     @Test fun noAlertsOutsideRangeOrAfterStop() {
         val rows = healthSchedules(plan, true)
         val zone = ZoneId.of("Asia/Seoul")

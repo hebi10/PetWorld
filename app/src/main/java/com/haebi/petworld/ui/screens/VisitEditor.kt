@@ -106,6 +106,7 @@ internal fun VisitEditor(
         var followUp by rememberSaveable { mutableStateOf(start?.followUp.orEmpty()) }
         var time by rememberSaveable { mutableStateOf(start?.time?.ifBlank { null } ?: "09:00") }
         var notify by rememberSaveable { mutableStateOf(armed) }
+        var reminderEdited by rememberSaveable { mutableStateOf(false) }
         var image by rememberSaveable { mutableStateOf<String?>(null) }
         var links by rememberSaveable { mutableStateOf(ArrayList(start?.links.orEmpty())) }
         var careIds by rememberSaveable { mutableStateOf(ArrayList(start?.careIds.orEmpty())) }
@@ -140,7 +141,8 @@ internal fun VisitEditor(
                 category = category, subject = subject.trim(), readings = results,
             )
             val row = visit.row(pet.id, title.trim(), date, original)
-            save(HealthChange(row, original, imageUri = image, notify = followUp.isNotBlank() && notify))
+            save(HealthChange(row, original, imageUri = image, notify = followUp.isNotBlank() && notify,
+                reminderEdited = reminderEdited))
         }) {
             PetFormOptions("유형", listOf("진료", "검진", "수술", "알레르기", "약물 반응"),
                 category, { it }) { category = it }
@@ -193,7 +195,10 @@ internal fun VisitEditor(
             }, optional = true)
             if (followUp.isNotBlank()) {
                 HealthTime("재진 시각", time) { time = it }
-                HealthReminder(notify) { notify = it }
+                HealthReminder(notify) {
+                    if (notify != it) reminderEdited = true
+                    notify = it
+                }
                 if (followUp < today.toString()) Text("지난 일정에는 알림을 보내지 않아요.")
             }
         }

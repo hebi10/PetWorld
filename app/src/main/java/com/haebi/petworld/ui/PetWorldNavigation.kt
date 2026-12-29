@@ -886,7 +886,7 @@ internal fun PetWorldApp(
                                             book.failed -> PetSecondaryButton("건강수첩 다시 불러오기", { healthRetry++ })
                                             !book.ready -> CircularProgressIndicator()
                                             else -> key(current.id) {
-                                                PetFormOptions("건강수첩", HealthTopic.entries, topic, { it.label }) {
+                                                PetFormOptions("", HealthTopic.entries, topic, { it.label }) {
                                                     clearHealthTarget()
                                                     topic = it
                                                 }
