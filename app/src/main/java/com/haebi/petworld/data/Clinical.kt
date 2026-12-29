@@ -30,6 +30,14 @@ internal fun HealthEntryEntity.symptom() = JSONObject(detail).run {
     Symptom(getString("time"), getString("note"), getString("duration"), getString("frequency"))
 }
 
+internal fun symptomDays(
+    petId: String, entries: List<HealthEntryEntity>, from: String?, to: String,
+): Map<String, List<HealthEntryEntity>> = entries.asSequence()
+    .filter { it.petId == petId && it.kind == SYMPTOM && (from == null || it.date >= from) && it.date <= to }
+    .distinctBy { it.id }
+    .sortedWith(compareByDescending<HealthEntryEntity> { it.date }.thenByDescending { it.symptom().time })
+    .groupBy { it.date }
+
 internal data class Visit(
     val clinic: String, val reason: String, val assessment: String, val tests: String,
     val prescription: String, val status: String, val followUp: String, val time: String,

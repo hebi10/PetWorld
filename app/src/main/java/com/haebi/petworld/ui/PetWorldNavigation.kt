@@ -1,5 +1,7 @@
 package com.haebi.petworld.ui
 
+import com.haebi.petworld.ui.screens.FirstHealthSteps
+import com.haebi.petworld.ui.screens.SymptomHistory
 import com.haebi.petworld.ui.screens.ReminderReview
 import androidx.compose.ui.semantics.heading
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -266,6 +268,8 @@ internal fun PetWorldApp(
     var routinePet by rememberSaveable { mutableStateOf("") }
     var routineId by rememberSaveable { mutableStateOf<String?>(null) }
     var completions by rememberSaveable { mutableStateOf(false) }
+    var firstStepsPet by rememberSaveable { mutableStateOf<String?>(null) }
+    var firstWeightPet by rememberSaveable { mutableStateOf<String?>(null) }
     var allPets by rememberSaveable { mutableStateOf(false) }
     val allHome = allPets && tab == PrimaryTab.HOME && petState.activeProfiles.size > 1
     fun openHealth(petId: String, id: String, slot: String? = null) {
@@ -351,11 +355,16 @@ internal fun PetWorldApp(
                 completions = it == "돌봄 완료"
                 careDetailId = null
             }
-            if (!completions) TextButton(onClick = {
-                pendingSymptom = pet.id
-                topic = HealthTopic.CLINIC
-                tab = PrimaryTab.HEALTH
-            }) { Text("증상 기록") }
+            if (!completions) CompositionLocalProvider(LocalCareInputs provides careInputs) {
+                Row {
+                    TextButton(onClick = {
+                        pendingSymptom = pet.id
+                        topic = HealthTopic.CLINIC
+                        tab = PrimaryTab.HEALTH
+                    }) { Text("증상 기록") }
+                    SymptomHistory(pet, book, selectedRange, today, photoStore, saveHealth) { healthRetry++ }
+                }
+            }
             if (completions) {
                 CompletionHistory(pet, routines, onChange, { recordFor(it) }, retryRoutines)
             } else timelineState.SaveableStateProvider("history") {
@@ -588,6 +597,7 @@ internal fun PetWorldApp(
                         onSave = onSavePet,
                         onSaved = { saved ->
                             val old = petState.profiles.firstOrNull { it.id == editingPetId }
+                            if (old == null && !saved.isArchived) firstStepsPet = saved.id
                             if (!saved.isArchived && (old == null || old.species != saved.species ||
                                     old.speciesDetail != saved.speciesDetail)) {
                                 openSchedule(RoutinePage.SUGGEST, saved.id)
@@ -693,7 +703,11 @@ internal fun PetWorldApp(
                                 careDetailId = saved.id
                                 careEditId = null
                                 careEditorType = null
-                                if (isNewRecord) {
+                                if (isNewRecord && firstWeightPet == current.id && chosenType == CareType.WEIGHT) {
+                                    firstWeightPet = null
+                                    careDetailId = null
+                                    tab = PrimaryTab.HOME
+                                } else if (isNewRecord) {
                                     completions = false
                                     val type = CareType.valueOf(saved.type)
                                     if (selectedTypeFilter != null) selectedTypeFilter = type
@@ -705,6 +719,7 @@ internal fun PetWorldApp(
                                 scope.launch { snackbar.showSnackbar("기록을 저장했습니다.") }
                             },
                             onBack = {
+                                firstWeightPet = null
                                 careDetailId = careEditId
                                 careEditId = null
                                 careEditorType = null
@@ -794,6 +809,15 @@ internal fun PetWorldApp(
                                     profiles = petState.activeProfiles,
                                     recent = recent,
                                     schedule = {
+                                        if (firstStepsPet == current.id && !allHome) key(current.id) {
+                                            FirstHealthSteps(current, book, today,
+                                                records.any { it.petId == current.id && it.weightGrams != null },
+                                                photoStore, saveHealth,
+                                                weigh = {
+                                                    firstWeightPet = current.id
+                                                    startCare(CareType.WEIGHT)
+                                                }, dismiss = { firstStepsPet = null })
+                                        }
                                         val books = if (!allHome) listOf(book) else petState.activeProfiles.map { pet ->
                                             if (pet.id == current.id) book else key(pet.id, healthRetry) {
                                                 remember(pet.id, healthRetry) { observeHealth(pet.id) }

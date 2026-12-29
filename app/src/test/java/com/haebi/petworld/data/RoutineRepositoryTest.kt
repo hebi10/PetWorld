@@ -36,6 +36,29 @@ class RoutineRepositoryTest {
         } finally { db.close() }
     }
 
+    @Test fun attachingExistingPreventionPreservesDisarmedReminderAndParent() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(),
+            PetWorldDatabase::class.java).build()
+        try {
+            val pet = PetProfile("p", "나비", PetSpecies.CAT, createdAt = 1, updatedAt = 1)
+            db.petDao().insert(pet.toEntity())
+            val repo = HealthRepository(db)
+            val parent = Prevention("접종", "1차", "", "", "실시", "09:00").row("p", "A", "2026-01-01")
+            val child = Prevention("접종", "2차", "", "", "예정", "09:00").row("p", "A", "2026-02-01")
+            repo.save(HealthChange(parent))
+            repo.save(HealthChange(child, notify = true))
+            db.routineDao().disarm("p")
+            val rows = db.routineDao().routines()
+            val updated = child.linkAfter(parent)
+            repo.save(HealthChange(updated, child, linkFrom = parent))
+            assertEquals(rows, db.routineDao().routines())
+            assertEquals(parent, db.healthDao().find(parent.id))
+            assertEquals(updated, db.healthDao().find(child.id))
+            assertTrue(runCatching { repo.save(HealthChange(updated.copy(id = "copy"), linkFrom = parent)) }.isFailure)
+            assertEquals(2, db.healthDao().forPet(pet.id).size)
+        } finally { db.close() }
+    }
+
     @Test fun transactionsProtectPetIdentityAndActualMeasurements() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(app, PetWorldDatabase::class.java).build()
