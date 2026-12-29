@@ -1,5 +1,6 @@
 package com.haebi.petworld.ui
 
+import androidx.compose.ui.semantics.heading
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.haebi.petworld.ui.screens.withRecentFood
 import kotlinx.coroutines.flow.map
@@ -40,7 +41,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,7 +50,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -930,72 +929,69 @@ private fun SettingsContent(
         LocalConfiguration.current.screenWidthDp,
         LocalDensity.current.fontScale,
     )
-    Text("더보기", style = MaterialTheme.typography.headlineLarge)
-    Column {
+    Text("더보기", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("반려동물 관리", style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f))
+                modifier = Modifier.weight(1f).semantics { heading() })
             TextButton(onClick = onAdd, modifier = Modifier.semantics { contentDescription = "반려동물 추가" }) {
+                Icon(PetIcons.Add, null, modifier = Modifier.size(20.dp))
                 Text(if (compactActions) "추가" else "반려동물 추가")
             }
         }
-        PetSettingsAction("프로필 관리", onManage, value = "등록 ${profileCount}개")
-        PetSettingsAction("일정과 알림", onSchedules)
-    }
-    HorizontalDivider()
-    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-        Text("화면 모드", style = MaterialTheme.typography.titleMedium)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-        ) {
-            listOf(
-                ThemeMode.SYSTEM to "시스템",
-                ThemeMode.LIGHT to "라이트",
-                ThemeMode.DARK to "다크",
-            ).forEach { (mode, label) ->
-                Row(
-                    modifier = Modifier.weight(1f)
-                        .heightIn(min = PetSpacing.minTouchTarget)
-                        .selectable(
-                            selected = themeMode == mode,
-                            role = Role.RadioButton,
-                            onClick = { onThemeModeChange(mode) },
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
-                ) {
-                    RadioButton(
-                        selected = themeMode == mode,
-                        onClick = null,
-                        modifier = Modifier.size(24.dp),
-                    )
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
+        PetSurfaceCard(Modifier.fillMaxWidth()) {
+            PetSettingsAction("프로필 관리", onManage, value = "등록 ${profileCount}개", icon = PetIcons.Profile)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            PetSettingsAction("일정과 알림", onSchedules, icon = PetIcons.Calendar)
         }
     }
-    HorizontalDivider()
-    PetBackupSection(backupUi, onPickRestore, onLocatePhoto)
-    HorizontalDivider()
-    PetSettingsAction(
-        label = "개인정보처리방침",
-        onClick = {
-            try {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://hebi10.github.io/PetWorld/privacy-policy.html"))
-                )
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(context, "브라우저 앱을 찾을 수 없습니다.", Toast.LENGTH_SHORT).show()
-            }
-        },
-    )
-    val version = remember(context) {
-        val info = context.packageManager.getPackageInfo(context.packageName, 0)
-        "앱 버전 ${info.versionName} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)})"
+    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("화면 모드", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            Text("이 기기 전체", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        PetSegmentedOptions(
+            options = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK),
+            selected = themeMode,
+            label = { mode ->
+                when (mode) {
+                    ThemeMode.SYSTEM -> "시스템"
+                    ThemeMode.LIGHT -> "라이트"
+                    ThemeMode.DARK -> "다크"
+                }
+            },
+            onSelect = onThemeModeChange,
+        )
     }
-    Text(version, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    PetBackupSection(backupUi, onPickRestore, onLocatePhoto)
+    PetSurfaceCard(Modifier.fillMaxWidth()) {
+        PetSettingsAction(
+            label = "개인정보처리방침",
+            icon = PetIcons.Lock,
+            onClick = {
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://hebi10.github.io/PetWorld/privacy-policy.html"))
+                    )
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, "브라우저 앱을 찾을 수 없습니다.", Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        val version = remember(context) {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            "${info.versionName} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)})"
+        }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = PetSpacing.minTouchTarget),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+        ) {
+            Icon(PetIcons.Info, null, Modifier.size(22.dp))
+            Text("앱 버전", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(version, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }

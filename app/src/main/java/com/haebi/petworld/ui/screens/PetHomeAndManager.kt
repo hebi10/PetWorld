@@ -1,5 +1,6 @@
 package com.haebi.petworld.ui.screens
 
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -547,7 +548,7 @@ fun PetManagerScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        Text("보관하면 일정과 알림이 멈춰요. 보관을 해제한 뒤에는 알림을 다시 확인해 주세요.",
+        Text("보관한 프로필은 다시 꺼낼 수 있어요. 보관 중에는 일정과 알림이 멈추며, 해제한 뒤 알림을 다시 확인해 주세요.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val groups = listOf(
             false to profiles.filterNot { it.isArchived },
@@ -567,6 +568,7 @@ fun PetManagerScreen(
                 )
             }
             group.forEach { pet ->
+                val identity = pet.identity(profiles)
                 PetSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -582,7 +584,7 @@ fun PetManagerScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                "${pet.identity(profiles).removePrefix("${pet.name} · ")} · ${if (pet.isArchived) "보관됨" else "사용 중"}",
+                                "${identity.removePrefix("${pet.name} · ")} · ${if (pet.isArchived) "보관됨" else "사용 중"}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -604,7 +606,7 @@ fun PetManagerScreen(
                             label = if (pet.isArchived) "보관 해제" else "프로필 보관",
                             modifier = Modifier.weight(1f).semantics {
                                 contentDescription =
-                                    if (pet.isArchived) "${pet.name} 보관 해제" else "${pet.name} 프로필 보관"
+                                    if (pet.isArchived) "$identity 보관 해제" else "$identity 프로필 보관"
                             },
                             enabled = pendingId == null,
                             onClick = {
@@ -621,7 +623,7 @@ fun PetManagerScreen(
                             },
                         )
                         TextButton(
-                            modifier = Modifier.semantics { contentDescription = "${pet.name} 삭제 내용 확인" },
+                            modifier = Modifier.semantics { contentDescription = "$identity 삭제 내용 확인" },
                             enabled = pendingId == null && recordsLoaded,
                             onClick = {
                                 deletePet = pet
@@ -650,14 +652,18 @@ fun PetManagerScreen(
             },
             text = {
                 Text(
-                    if (deleteStage == 1)
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    text = if (deleteStage == 1)
                         "${target.identity(profiles)}의 프로필, 사진, 일정 ${scheduleCounts[target.id] ?: 0}건 및 연결된 기록 ${recordCounts[target.id] ?: 0}건이 함께 영구 삭제됩니다. 기록을 남기려면 취소한 후 보관해 주세요."
                     else "${target.identity(profiles)}의 기록 ${recordCounts[target.id] ?: 0}건과 일정 ${scheduleCounts[target.id] ?: 0}건을 포함한 모든 데이터를 삭제합니다. 복구할 수 없습니다."
                 )
             },
             confirmButton = {
                 TextButton(
-                    enabled = pendingId == null,
+                    enabled = pendingId == null && recordsLoaded,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = if (deleteStage == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    ),
                     onClick = {
                         if (deleteStage == 1) {
                             deleteStage = 2
