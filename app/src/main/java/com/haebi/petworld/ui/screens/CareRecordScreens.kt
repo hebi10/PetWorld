@@ -1,5 +1,10 @@
 package com.haebi.petworld.ui.screens
 
+import com.haebi.petworld.data.Milestone
+import com.haebi.petworld.data.healthMilestones
+import com.haebi.petworld.data.room.HealthEntryEntity
+import com.haebi.petworld.ui.components.PetSettingsAction
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -690,6 +695,12 @@ internal fun weightChartPoints(
     }
 }
 
+internal fun trendChangeText(trend: WeightTrendData): String {
+    val change = trend.changeGrams ?: return ""
+    val unit = if (trend.entries.any { it.weightUnit() == WeightUnit.G }) WeightUnit.G else WeightUnit.KG
+    return formatWeightDifference(change, unit)
+}
+
 @Composable
 fun CareStatisticsScreen(
     petName: String,
@@ -698,9 +709,27 @@ fun CareStatisticsScreen(
     onPeriodChange: (CareRange) -> Unit,
     expandedLayout: Boolean = false,
     today: LocalDate = LocalDate.now(),
+    petId: String? = null,
+    health: List<HealthEntryEntity>? = emptyList(),
+    onOpenHealth: (String) -> Unit = {},
+    onRetryHealth: () -> Unit = {},
 ) {
     val selected = remember(records, period, today) { records.filter { period.accepts(it, today) } }
-    val dates = remember(selected, period, today) { period.dates(selected, today) }
+    var showEvents by rememberSaveable(petId) { mutableStateOf(false) }
+    val markers = remember(showEvents, health, period, today, petId) {
+        if (showEvents && petId != null && health != null) {
+            val first = period.firstDay(today)
+            healthMilestones(petId, health).filter { it.day <= today && (first == null || it.day >= first) }
+        } else emptyList()
+    }
+    val dates = remember(selected, period, today, markers) {
+        val measured = period.dates(selected, today)
+        if (markers.isEmpty()) measured else {
+            val start = markers.first().day
+            val end = markers.last().day
+            minOf(measured?.start ?: start, start)..maxOf(measured?.endInclusive ?: end, end)
+        }
+    }
     val weights = remember(selected) { weightTrendData(selected) }
 
     Text("${petName}의 기록 통계", style = MaterialTheme.typography.headlineLarge,
@@ -712,22 +741,30 @@ fun CareStatisticsScreen(
         modifier = Modifier.fillMaxWidth(),
         onSelect = onPeriodChange,
     )
+    if (petId != null) {
+        FilterChip(selected = showEvents, onClick = { showEvents = !showEvents },
+            label = { Text((if (showEvents) "✓ " else "") + "접종·진료·처방 표시") })
+        if (showEvents && health == null) PetSecondaryButton("건강 기록 다시 불러오기", onRetryHealth)
+        else if (showEvents && markers.isEmpty()) Text("이 기간에는 표시할 건강 기록이 없어요.")
+    }
     if (expandedLayout) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(PetSpacing.large),
         ) {
-            Column(Modifier.weight(1.15f)) { WeightStatisticsCard(weights, dates) }
+            Column(Modifier.weight(1.15f)) { WeightStatisticsCard(weights, dates, markers, onOpenHealth) }
             Column(Modifier.weight(1f)) { DailySummaryCards(selected) }
         }
     } else {
-        WeightStatisticsCard(weights, dates)
+        WeightStatisticsCard(weights, dates, markers, onOpenHealth)
         DailySummaryCards(selected)
     }
 }
 
 @Composable
-private fun WeightStatisticsCard(trend: WeightTrendData, dates: ClosedRange<LocalDate>?) {
+private fun WeightStatisticsCard(
+    trend: WeightTrendData, dates: ClosedRange<LocalDate>?, markers: List<Milestone>, onOpen: (String) -> Unit,
+) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     PetSurfaceCard(Modifier.fillMaxWidth()) {
         Text("체중 변화", style = MaterialTheme.typography.titleLarge,
@@ -758,18 +795,27 @@ private fun WeightStatisticsCard(trend: WeightTrendData, dates: ClosedRange<Loca
             )
             val firstDate = weightAxisDate(trend.entries.first(), dates.start.year != dates.endInclusive.year)
             Text(
-                "기간 첫 측정 대비 ${formatWeightDifference(change, unit)} · ${firstDate} 기준",
+                "기간 첫 측정 대비 ${trendChangeText(trend)} · ${firstDate} 기준",
                 style = MaterialTheme.typography.labelLarge,
             )
-            WeightTrend(trend, dates, unit)
+            WeightTrend(trend, dates, unit, markers)
             Text(
                 if (trend.measuredDays < trend.entries.size)
                     "같은 날 여러 번 잰 값은 한 날짜에 표시합니다."
                 else "체중을 잰 날에만 점을 표시합니다.",
                 style = MaterialTheme.typography.labelMedium, color = secondary,
             )
-            WeightReadingRows(trend.entries, unit)
         }
+        if (markers.isNotEmpty()) {
+            var limit by rememberSaveable(markers.first().entryId, markers.size) { mutableStateOf(6) }
+            Text(if (change == null) "같은 기간의 건강 기록" else "그래프 위 짧은 선은 건강 기록이 있는 날이에요.",
+                style = MaterialTheme.typography.bodyMedium)
+            markers.asReversed().take(limit).forEach { marker ->
+                PetSettingsAction("${marker.day} · ${marker.label} · ${marker.title}", { onOpen(marker.entryId) })
+            }
+            if (markers.size > limit) TextButton(onClick = { limit += 12 }) { Text("건강 기록 더 보기") }
+        }
+        if (change != null && latest != null) WeightReadingRows(trend.entries, latest.weightUnit())
     }
 }
 
@@ -897,7 +943,9 @@ internal fun weightChartScale(lowest: Long, highest: Long): WeightChartScale {
 }
 
 @Composable
-private fun WeightTrend(trend: WeightTrendData, dates: ClosedRange<LocalDate>, unit: WeightUnit) {
+private fun WeightTrend(
+    trend: WeightTrendData, dates: ClosedRange<LocalDate>, unit: WeightUnit, markers: List<Milestone>,
+) {
     val scale = weightChartScale(requireNotNull(trend.minimumGrams), requireNotNull(trend.maximumGrams))
     val labelStyle = MaterialTheme.typography.labelMedium
     val labelInset = with(LocalDensity.current) { labelStyle.lineHeight.toDp() / 2 }
@@ -919,6 +967,7 @@ private fun WeightTrend(trend: WeightTrendData, dates: ClosedRange<LocalDate>, u
                 scale = scale,
                 modifier = Modifier.fillMaxWidth().height(chartHeight),
                 drawGrid = true,
+                markerDays = markers.map { it.day }.distinct(),
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(axisDate(first, crossesYear), style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -940,6 +989,7 @@ internal fun WeightPlot(
     scale: WeightChartScale,
     modifier: Modifier,
     drawGrid: Boolean,
+    markerDays: List<LocalDate> = emptyList(),
 ) {
     val points = remember(trend, dates) { weightChartPoints(trend, dates) }
     val span = (scale.top - scale.bottom).toDouble()
@@ -950,7 +1000,9 @@ internal fun WeightPlot(
     val labelInset = if (drawGrid) with(LocalDensity.current) { labelHeight.toDp() / 2 } else 5.dp
     val description = if (trend.measuredDays == 1) "하루에 측정한 체중 ${points.size}건"
         else "체중 그래프. ${trend.measuredDays}일에 측정한 ${points.size}건, 연속한 측정일만 연결됩니다."
-    Canvas(modifier.semantics { contentDescription = description }) {
+    val descriptionWithEvents = if (markerDays.isEmpty()) description else
+        "$description 건강 기록 ${markerDays.size}일. 아래 목록에서 원본을 열 수 있습니다."
+    Canvas(modifier.semantics { contentDescription = descriptionWithEvents }) {
         val xInset = 5.dp.toPx()
         val yInset = labelInset.toPx()
         val plotWidth = (size.width - 2 * xInset).coerceAtLeast(1f)
@@ -961,6 +1013,15 @@ internal fun WeightPlot(
                 drawLine(gridColor, Offset(xInset, y), Offset(xInset + plotWidth, y), strokeWidth = 1.dp.toPx())
             }
             drawLine(gridColor, Offset(xInset, yInset), Offset(xInset, yInset + plotHeight), strokeWidth = 1.dp.toPx())
+        }
+        if (markerDays.isNotEmpty()) {
+            val start = dates.start.toEpochDay()
+            val duration = dates.endInclusive.toEpochDay() - start
+            markerDays.forEach { day ->
+                val fraction = if (duration == 0L) 0.5f else (day.toEpochDay() - start).toFloat() / duration
+                val x = xInset + fraction * plotWidth
+                drawLine(lineColor, Offset(x, 0f), Offset(x, yInset * 0.8f), strokeWidth = 2.dp.toPx())
+            }
         }
         var previous = Offset.Zero
         points.forEach { point ->

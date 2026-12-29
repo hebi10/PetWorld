@@ -1,5 +1,6 @@
 package com.haebi.petworld
 
+import com.haebi.petworld.data.LabReading
 import com.haebi.petworld.data.corrections
 import android.content.Context
 import android.graphics.Bitmap
@@ -173,7 +174,8 @@ class BackupRestoreDeviceTest {
                 database.healthDao().insertAll(listOf(vaccine))
                 val symptom = Symptom("07:00", "관찰", "1시간", "1회").row(a.id, "식욕 변화", day.toString())
                 val visit = Visit("QA 병원", "상담", "설명", "검사", "기록", "경과 관찰",
-                    day.plusDays(7).toString(), "10:00", listOf(symptom.id), emptyList(), "진료")
+                    day.plusDays(7).toString(), "10:00", listOf(symptom.id), emptyList(), "진료",
+                    subject = "검사 경과", readings = listOf(LabReading(day.toString(), "항목", "1.20", "mg/dL")))
                     .row(a.id, "방문", day.toString())
                 health.save(HealthChange(symptom))
                 assertTrue(runCatching { health.save(HealthChange(visit.copy(petId = b.id))) }.isFailure)
@@ -222,6 +224,8 @@ class BackupRestoreDeviceTest {
                 val restoredPlan = restored.single { it.id == plan.id }
                 val linkedVisit = restored.single { it.id == restoredPlan.prescription().visitId }
                 assertEquals(listOf(symptom.id), linkedVisit.visit().links)
+                assertEquals("검사 경과", linkedVisit.visit().subject)
+                assertEquals("1.20", linkedVisit.visit().readings.single().value)
                 val history = doseHistory(restoredPlan, restored, day.plusDays(3).atStartOfDay())
                 assertEquals(listOf("실시", "실시", "실시", "실시", "건너뜀", "미확인"), history.map { it.state })
                 assertFalse(PetWorldRecoveryJournal(context).hasPending())

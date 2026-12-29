@@ -91,7 +91,7 @@ internal fun VisitSummarySection(
                 }
             }
         }, Modifier.fillMaxWidth(), !busy)
-        FollowUpHistory(entries, records)
+        FollowUpHistory(entries.filter { it.petId == pet.id }, records, photoStore)
     }
     preview?.let { report ->
         var originals by remember { mutableStateOf(false) }
@@ -136,7 +136,10 @@ private fun HealthOriginal(row: HealthEntryEntity, store: PetPhotoStore, close: 
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
             Text(row.date)
             val values = when (row.kind) {
-                VISIT -> row.visit().run { listOf(category, status, clinic, reason, assessment, tests, prescription, followUp) }
+                VISIT -> row.visit().run {
+                    listOf(category, status, clinic, reason, subject, assessment, tests, prescription, followUp) +
+                        readings.map { it.label() }
+                }
                 SYMPTOM -> row.symptom().run { listOf(time, note, duration, frequency) }
                 PREVENTION -> row.prevention().run { listOf(category, status, dose, clinic, memo) }
                 MEDICINE -> row.prescription().run { listOf(method, times.joinToString(), end, stopped) }
@@ -148,14 +151,18 @@ private fun HealthOriginal(row: HealthEntryEntity, store: PetPhotoStore, close: 
     }, confirmButton = { TextButton(onClick = close) { Text("원본 닫기") } })
 }
 
-// Group only explicitly linked visits. A matching title alone does not establish a diagnosis.
+// Only links or a subject entered by this guardian establish a group.
 @Composable
-private fun FollowUpHistory(entries: List<HealthEntryEntity>, records: List<CareEntity>) {
+private fun FollowUpHistory(entries: List<HealthEntryEntity>, records: List<CareEntity>, store: PetPhotoStore) {
     val visits = remember(entries) { entries.filter { it.kind == VISIT }.sortedByDescending { it.date } }
     if (visits.isEmpty()) return
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val current = visits.find { it.id == selected } ?: visits.first()
-    val chain = remember(current, visits) {
+    val subject = current.visit().subject
+    var bySubject by rememberSaveable(current.id) { mutableStateOf(subject.isNotBlank()) }
+    var source by remember { mutableStateOf<HealthEntryEntity?>(null) }
+    val chain = remember(current, visits, bySubject) {
+        if (bySubject && subject.isNotEmpty()) return@remember subjectHistory(current, visits)
         val related = mutableSetOf(current.id)
         val graph = mutableMapOf<String, MutableList<String>>()
         val ids = visits.mapTo(hashSetOf()) { it.id }
@@ -181,16 +188,32 @@ private fun FollowUpHistory(entries: List<HealthEntryEntity>, records: List<Care
             }
         }
     }
+    if (subject.isNotBlank()) {
+        PetSegmentedOptions(listOf(true, false), bySubject, { if (it) "같은 주제" else "연결한 진료" }) {
+            bySubject = it
+        }
+        if (bySubject) Text("관리 주제 · $subject")
+    }
+    val series = remember(chain) { labSeries(chain) }
+    if (series.isNotEmpty()) {
+        Text("검사 수치 · 같은 항목과 단위끼리 표시", style = MaterialTheme.typography.titleMedium)
+        series.forEach { (item, values) ->
+            Text("${item.first} (${item.second})", style = MaterialTheme.typography.titleSmall)
+            values.forEach { Text("${it.date}  ${it.value} ${it.unit}") }
+        }
+    }
+    source?.let { row -> HealthOriginal(row, store) { source = null } }
     chain.forEach { row ->
         val visit = row.visit()
-        Text("${row.date}  ${row.title}", style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = { source = row }) { Text("${row.date}  ${row.title} · 원본 보기") }
         if (visit.tests.isNotBlank()) Text("검사  ${visit.tests}")
         if (visit.assessment.isNotBlank()) Text("병원 설명  ${visit.assessment}")
         if (visit.prescription.isNotBlank()) Text("처방  ${visit.prescription}")
         if (visit.followUp.isNotBlank()) Text("재진  ${visit.followUp}")
         entries.filter { it.kind == MEDICINE && it.prescription().visitId == row.id }.forEach {
             val rx = it.prescription()
-            Text("${it.title}  ${it.date} ~ ${rx.stopped.ifEmpty { rx.end }}")
+            val end = if (rx.stopped.isBlank()) "종료 예정 ${rx.end}" else "중단 ${rx.stopped.replace('T', ' ')}"
+            Text("${it.title} · 시작 ${it.date} · $end")
         }
         records.filter { it.petId == row.petId && it.id in visit.careIds }.forEach {
             Text("${it.localDate()} · ${it.displayValue()}")

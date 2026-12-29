@@ -85,7 +85,9 @@ internal fun visitSummary(
                     if (clinic.isNotBlank()) add("병원  $clinic")
                     if (reason.isNotBlank()) add("방문 이유  $reason")
                     if (assessment.isNotBlank()) add("병원 설명  $assessment")
+                    if (subject.isNotBlank()) add("관리 주제  $subject")
                     if (tests.isNotBlank()) add("검사 결과  $tests")
+                    readings.filter { scope.includes(it.date) }.forEach { add("검사  " + it.label()) }
                     if (prescription.isNotBlank() && ReportPart.MEDS in scope.parts) add("처방  $prescription")
                 }
             }
