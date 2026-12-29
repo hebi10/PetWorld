@@ -89,6 +89,10 @@ import com.haebi.petworld.data.HealthState
 import com.haebi.petworld.data.isHealthAlarm
 import com.haebi.petworld.data.prevention
 import com.haebi.petworld.data.PREVENTION
+import com.haebi.petworld.data.VISIT
+import com.haebi.petworld.data.visit
+import com.haebi.petworld.data.alarmPrefix
+import com.haebi.petworld.ui.screens.ClinicalSection
 import com.haebi.petworld.ui.components.PetFormOptions
 import com.haebi.petworld.ui.screens.HealthTopic
 import com.haebi.petworld.ui.screens.PreventionSection
@@ -206,10 +210,24 @@ internal fun PetWorldApp(
     val ready = petState.loadStatus == PetLoadStatus.Ready
     val current = petState.activePet
     var topic by rememberSaveable { mutableStateOf(HealthTopic.GROWTH) }
+    var pendingSymptom by rememberSaveable { mutableStateOf<String?>(null) }
+    var healthTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var healthRetry by remember { mutableStateOf(0) }
     val book = if (current == null) HealthState("") else key(current.id, healthRetry) {
         remember(current.id, healthRetry) { observeHealth(current.id) }
             .collectAsStateWithLifecycle(initialValue = HealthState(current.id)).value
+    }
+    LaunchedEffect(book, healthTarget) {
+        val id = healthTarget
+        if (id != null && book.ready) {
+            book.entries.firstOrNull { id.startsWith(it.alarmPrefix()) }?.let { entry ->
+                topic = when (entry.kind) {
+                    VISIT -> HealthTopic.CLINIC
+                    else -> HealthTopic.PREVENTION_BOOK
+                }
+                healthTarget = null
+            }
+        }
     }
     val today = observedLocalDate()
     var now by remember { mutableStateOf(Instant.now()) }
@@ -288,7 +306,7 @@ internal fun PetWorldApp(
                 onSelectPet(reminder.petId)
                 allPets = false
                 tab = if (match.routine.isHealthAlarm()) PrimaryTab.HEALTH else PrimaryTab.HOME
-                if (match.routine.isHealthAlarm()) topic = HealthTopic.PREVENTION_BOOK
+                if (match.routine.isHealthAlarm()) healthTarget = match.routine.id
             }
             consumeReminder()
         }
@@ -306,6 +324,11 @@ internal fun PetWorldApp(
                 completions = it == "돌봄 완료"
                 careDetailId = null
             }
+            if (!completions) TextButton(onClick = {
+                pendingSymptom = pet.id
+                topic = HealthTopic.CLINIC
+                tab = PrimaryTab.HEALTH
+            }) { Text("증상 기록") }
             if (completions) {
                 CompletionHistory(pet, routines, onChange, { recordFor(it) }, retryRoutines)
             } else timelineState.SaveableStateProvider("history") {
@@ -743,6 +766,15 @@ internal fun PetWorldApp(
                                     recent = recent,
                                     schedule = {
                                         if (!allHome) {
+                                            val visits = book.entries.filter { it.kind == VISIT }
+                                                .map { it.visit().followUp to it.title }
+                                                .filter { it.first.isNotBlank() && it.first >= today.toString() }
+                                            visits.minByOrNull { it.first }?.let { visit ->
+                                                PetSecondaryButton("재진 예정 · ${visit.first} ${visit.second}", {
+                                                    topic = HealthTopic.CLINIC
+                                                    tab = PrimaryTab.HEALTH
+                                                })
+                                            }
                                             val plans = book.entries.filter { it.kind == PREVENTION && it.prevention().status == "예정" }
                                             plans.minByOrNull { it.date }?.let { next ->
                                                 val label = if (next.date < today.toString()) "실시 여부 확인" else "예방 일정"
@@ -807,6 +839,10 @@ internal fun PetWorldApp(
                                             }
                                             when (topic) {
                                                 HealthTopic.GROWTH -> Unit
+                                                HealthTopic.CLINIC -> ClinicalSection(
+                                                    retryRoutines,
+                                                    current, book, routines, records, today, photoStore, saveHealth,
+                                                    pendingSymptom == current.id, { pendingSymptom = null })
                                                 HealthTopic.PREVENTION_BOOK -> PreventionSection(
                                                     retryRoutines,
                                                     current, book, routines, today, photoStore, saveHealth)
