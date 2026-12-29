@@ -115,7 +115,9 @@ class PetWorldRecoveryJournal(private val context: Context) {
 
     private suspend fun referencedPhotos(database: PetWorldDatabase): Set<String> =
         database.withTransaction {
-            backupPhotoReferences(database.petDao().list(), database.careDao().listAll())
+            backupPhotoReferences(
+                database.petDao().list(), database.careDao().listAll(), database.healthDao().listAll(),
+            )
         }
 
     private fun File.readNames(): Set<String> = readLines(Charsets.US_ASCII)

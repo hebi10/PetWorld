@@ -154,7 +154,8 @@ class PetRepository(
         withContext(NonCancellable) {
             val target = dao.find(id) ?: error("프로필을 찾을 수 없습니다.")
             val (snapshot, attachments) = database.withTransaction {
-                val files = database.careDao().listForPet(id).mapNotNull { it.photoFile }
+                val files = database.careDao().listForPet(id).mapNotNull { it.photoFile } +
+                    database.healthDao().forPet(id).mapNotNull { it.photoFile }
                 check(dao.delete(id) == 1)
                 dao.list().map { it.toDomain() } to files
             }

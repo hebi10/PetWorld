@@ -1,6 +1,7 @@
 package com.haebi.petworld.data.backup
 
 import com.haebi.petworld.data.room.CareEntity
+import com.haebi.petworld.data.room.HealthEntryEntity
 import com.haebi.petworld.data.room.PetEntity
 import java.io.File
 import java.io.FilterInputStream
@@ -18,8 +19,15 @@ internal class MissingLocalPhoto(
 
 internal val backupPhotoName = Regex("pet_[a-z0-9-]+\\.jpg")
 
-internal fun backupPhotoReferences(pets: List<PetEntity>, entries: List<CareEntity>): Set<String> =
-    (pets.mapNotNull { it.photoFile } + entries.mapNotNull { it.photoFile }).toSet()
+internal fun backupPhotoReferences(
+    pets: List<PetEntity>,
+    entries: List<CareEntity>,
+    health: List<HealthEntryEntity>,
+): Set<String> = buildSet {
+    pets.mapNotNullTo(this) { it.photoFile }
+    entries.mapNotNullTo(this) { it.photoFile }
+    health.mapNotNullTo(this) { it.photoFile }
+}
 
 /** Callers pass only known paths no longer referenced by the active or recovery data. */
 internal fun deleteBackupPhotos(directory: File, names: Set<String>) {

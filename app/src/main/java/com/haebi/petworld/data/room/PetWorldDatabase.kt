@@ -126,7 +126,8 @@ data class CareHistoryIndex(
 interface CareDao {
     @Query(
         "SELECT photo_file FROM pets WHERE photo_file IS NOT NULL " +
-            "UNION SELECT photo_file FROM care_entries WHERE photo_file IS NOT NULL"
+            "UNION SELECT photo_file FROM care_entries WHERE photo_file IS NOT NULL " +
+            "UNION SELECT photoFile FROM health_entries WHERE photoFile IS NOT NULL"
     )
     suspend fun referencedPhotoNames(): List<String>
 
@@ -256,14 +257,15 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
 @Database(
     entities = [
         PetEntity::class, CareEntity::class, RoutineEntity::class,
-        OccurrenceEntity::class, HiddenSuggestionEntity::class,
+        OccurrenceEntity::class, HiddenSuggestionEntity::class, HealthEntryEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class PetWorldDatabase : RoomDatabase() {
     abstract fun petDao(): PetDao
     abstract fun careDao(): CareDao
+    abstract fun healthDao(): HealthDao
     abstract fun routineDao(): RoutineDao
 
     companion object {
@@ -277,7 +279,7 @@ abstract class PetWorldDatabase : RoomDatabase() {
                     PetWorldDatabase::class.java,
                     DATABASE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { instance = it }
             }

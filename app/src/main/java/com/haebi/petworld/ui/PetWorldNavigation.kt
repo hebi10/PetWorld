@@ -84,6 +84,9 @@ import com.haebi.petworld.CareFeedState
 import com.haebi.petworld.CareReadScope
 import com.haebi.petworld.R
 import com.haebi.petworld.data.AdoptionChecklist
+import com.haebi.petworld.data.HealthChange
+import com.haebi.petworld.data.HealthState
+import com.haebi.petworld.ui.screens.GrowthSection
 import com.haebi.petworld.data.RoutineState
 import com.haebi.petworld.data.upcomingCare
 import com.haebi.petworld.data.schedulesFor
@@ -148,6 +151,8 @@ private enum class PrimaryTab(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PetWorldApp(
+    observeHealth: (String) -> Flow<HealthState>,
+    saveHealth: suspend (HealthChange) -> Result<Unit>,
     routines: RoutineState,
     recent: List<CareEntity>,
     onChange: ChangeRoutine,
@@ -194,6 +199,11 @@ internal fun PetWorldApp(
     var statisticsRange by rememberSaveable { mutableStateOf(CareRange.THIRTY) }
     val ready = petState.loadStatus == PetLoadStatus.Ready
     val current = petState.activePet
+    var healthRetry by remember { mutableStateOf(0) }
+    val book = if (current == null) HealthState("") else key(current.id, healthRetry) {
+        remember(current.id, healthRetry) { observeHealth(current.id) }
+            .collectAsStateWithLifecycle(initialValue = HealthState(current.id)).value
+    }
     val today = observedLocalDate()
     var now by remember { mutableStateOf(Instant.now()) }
     LifecycleResumeEffect(Unit) {
@@ -718,6 +728,7 @@ internal fun PetWorldApp(
                             PrimaryTab.HOME -> CompositionLocalProvider(LocalCareInputs provides careInputs) {
                                 PetHomeScreen(
                                     selected = current,
+                                    growth = book.growth,
                                     all = allHome,
                                     profiles = petState.activeProfiles,
                                     recent = recent,
@@ -759,6 +770,17 @@ internal fun PetWorldApp(
                                 onSaveChecklist = { onSaveAdoptionChecklist(current.id, it) },
                                 records = records,
                                 onAddWeight = { startCare(CareType.WEIGHT) },
+                                healthBook = {
+                                    when {
+                                        book.failed -> PetSecondaryButton("건강수첩 다시 불러오기", { healthRetry++ })
+                                        !book.ready -> CircularProgressIndicator()
+                                        else -> key(current.id) {
+                                            GrowthSection(current, book.growth, records, today) {
+                                                saveHealth(HealthChange(it, book.growth))
+                                            }
+                                        }
+                                    }
+                                },
                                 onViewRecord = { careDetailId = it },
                             )
                             PrimaryTab.INSIGHTS -> CareStatisticsScreen(

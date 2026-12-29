@@ -72,13 +72,31 @@ class LegacyRoomMigrationTest {
 
     private fun openRoom() {
         database = Room.databaseBuilder(context, PetWorldDatabase::class.java, name)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
             .build()
     }
 
     @After fun cleanUp() {
         if (::database.isInitialized) database.close()
         context.deleteDatabase(name)
+    }
+
+    @Test fun healthBookStartsEmptyAndRejectsStaleAndArchivedEdits() = runBlocking {
+        openRoom()
+        val book = database.healthDao()
+        assertTrue(book.listAll().isEmpty())
+        val growth = HealthEntryEntity("growth:cat-1", "cat-1", "GROWTH",
+            "2026-01-02", "성장 정보", """{"adopted":"2026-01-02"}""")
+        val repository = com.haebi.petworld.data.HealthRepository(database)
+        repository.save(com.haebi.petworld.data.HealthChange(growth))
+        assertEquals(listOf(growth), book.listAll())
+        val stale = com.haebi.petworld.data.HealthChange(growth.copy(date = "2026-01-03"))
+        assertTrue(runCatching { repository.save(stale) }.isFailure)
+        val archived = growth.copy(id = "growth:dog-2", petId = "dog-2")
+        assertTrue(runCatching {
+            repository.save(com.haebi.petworld.data.HealthChange(archived))
+        }.isFailure)
+        assertEquals(listOf(growth), book.listAll())
     }
 
     @Test fun existingProfilesSurviveAndRoomCanAddCareRecords() = runBlocking {

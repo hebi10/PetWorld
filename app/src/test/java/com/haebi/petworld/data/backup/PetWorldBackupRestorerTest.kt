@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.haebi.petworld.data.ThemePreferences
 import com.haebi.petworld.data.room.CareEntity
+import com.haebi.petworld.data.room.HealthEntryEntity
 import com.haebi.petworld.data.room.HiddenSuggestionEntity
 import com.haebi.petworld.data.room.OccurrenceEntity
 import com.haebi.petworld.data.room.PetEntity
@@ -232,12 +233,16 @@ class PetWorldBackupRestorerTest {
         }
     }
 
-    @Test fun v4RoundTripKeepsChoicesAndHistoryButRequiresConsentOnThisDevice() = runBlocking {
+    @Test fun v5RoundTripKeepsHealthChoicesAndHistoryButRequiresConsentOnThisDevice() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
         val prefs = ThemePreferences(context)
         val original = pet("cat", null).copy(name = "나비", species = "BIRD", speciesDetail = "왕관앵무")
         val archived = pet("dog", null).copy(name = "초코", species = "OTHER", isArchived = true)
+        val growth = HealthEntryEntity(
+            id = "growth:cat", petId = original.id, kind = "GROWTH", date = "2026-01-01",
+            title = "성장 정보", detail = """{"adopted":"2026-01-01"}""", photoFile = null,
+        )
         val routine = dailyWater(original.id)
         val done = OccurrenceEntity(
             petId = original.id, routineId = routine.id, scheduledAt = "2026-12-21T09:30",
@@ -248,6 +253,7 @@ class PetWorldBackupRestorerTest {
         try {
             db.petDao().insert(original)
             db.petDao().insert(archived)
+            db.healthDao().insertAll(listOf(growth))
             db.routineDao().insertRoutines(listOf(routine))
             db.routineDao().insertOccurrences(listOf(done))
             db.routineDao().insertHidden(listOf(hidden))
@@ -257,10 +263,13 @@ class PetWorldBackupRestorerTest {
             assertTrue(db.routineDao().routines().isEmpty())
             assertTrue(db.routineDao().occurrences().isEmpty())
             assertTrue(db.routineDao().hidden().isEmpty())
+            assertTrue(db.healthDao().listAll().isEmpty())
 
             val restorer = PetWorldBackupRestorer(context, db, prefs)
             val backup = output.toByteArray()
             val preview = restorer.previewFromStream(backup.inputStream(), password)
+            assertEquals(1, preview.healthCount)
+            assertEquals(0, preview.currentHealthCount)
             assertEquals(1, preview.archivedPetCount)
             assertEquals(1, preview.routineCount)
             assertEquals(0, preview.currentRoutineCount)
@@ -268,6 +277,7 @@ class PetWorldBackupRestorerTest {
             restorer.restoreFromStream(backup.inputStream(), password, preview)
             assertEquals(setOf(original, archived), db.petDao().list().toSet())
             assertEquals(listOf(routine.copy(confirmed = false)), db.routineDao().routines())
+            assertEquals(listOf(growth), db.healthDao().listAll())
             assertEquals(listOf(done), db.routineDao().occurrences())
             assertEquals(listOf(hidden), db.routineDao().hidden())
             assertTrue(db.careDao().listAll().isEmpty())
@@ -334,6 +344,82 @@ class PetWorldBackupRestorerTest {
             db.close()
             prefs.setThemeMode(ThemeMode.SYSTEM)
             prefs.selectPet(null)
+        }
+    }
+
+    @Test fun v4HasNoHealthHistoryAndHealthChangesInvalidateTheRestorePreview() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
+        val password = "v4-preview".toCharArray()
+        val archive = encryptedLegacyArchive(password, version = 4) { data ->
+            data.put("routines", JSONArray()).put("occurrences", JSONArray()).put("hiddenSuggestions", JSONArray())
+            data.getJSONArray("pets").getJSONObject(0)
+                .put("speciesDetail", "").put("nextVaccinationDate", "2026-01-01")
+        }
+        val local = pet("local", null)
+        val growth = HealthEntryEntity(
+            id = "growth:local", petId = local.id, kind = "GROWTH", date = "2026-01-01",
+            title = "성장 정보", detail = """{"adopted":"2026-01-01"}""", photoFile = null,
+        )
+        try {
+            db.petDao().insert(local)
+            val restore = PetWorldBackupRestorer(context, db)
+            val preview = restore.previewFromStream(archive.inputStream(), password)
+            assertEquals(1, preview.vaccinationCount)
+            assertEquals(0, preview.healthCount)
+            db.healthDao().insertAll(listOf(growth))
+            assertTrue(runCatching { restore.restoreFromStream(archive.inputStream(), password, preview) }.isFailure)
+            assertEquals(listOf(growth), db.healthDao().listAll())
+            assertFalse(PetWorldRecoveryJournal(context).hasPending())
+            val afterInsert = restore.previewFromStream(archive.inputStream(), password)
+            assertEquals(1, afterInsert.currentHealthCount)
+            val corrected = growth.copy(date = "2026-01-02", detail = """{"adopted":"2026-01-02"}""")
+            db.petDao().deleteAll()
+            db.petDao().insert(local)
+            db.healthDao().insertAll(listOf(corrected))
+            assertTrue(runCatching { restore.restoreFromStream(archive.inputStream(), password, afterInsert) }.isFailure)
+            assertEquals(listOf(corrected), db.healthDao().listAll())
+            val fresh = restore.previewFromStream(archive.inputStream(), password)
+            restore.restoreFromStream(archive.inputStream(), password, fresh)
+            assertTrue(db.healthDao().listAll().isEmpty())
+            assertEquals("2026-01-01", db.petDao().list().single().nextVaccinationDate)
+        } finally {
+            db.close()
+            ThemePreferences(context).applyRestoredSettings(ThemeMode.SYSTEM, null)
+        }
+    }
+
+    @Test fun v5HealthRowsMustBeCompleteAndOwnedByTheArchivedPetBeforeReplacement() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, PetWorldDatabase::class.java).build()
+        val password = "invalid-record".toCharArray()
+        val local = pet("local", null)
+        val restorer = PetWorldBackupRestorer(context, db)
+        try {
+            db.petDao().insert(local)
+            for (failure in listOf("missing", "owner", "duplicate", "photoFile", "invalidDate")) {
+                val bytes = encryptedLegacyArchive(password, version = 5) { data ->
+                    data.put("routines", JSONArray()).put("occurrences", JSONArray()).put("hiddenSuggestions", JSONArray())
+                    data.getJSONArray("pets").getJSONObject(0).put("speciesDetail", "")
+                    val row = JSONObject().put("id", "growth:legacy-pet").put("petId", "legacy-pet")
+                        .put("kind", "GROWTH").put("date", "2026-01-01").put("title", "성장 정보")
+                        .put("detail", """{"adopted":"2026-01-01"}""").put("photoFile", JSONObject.NULL)
+                    val rows = JSONArray().put(row)
+                    when (failure) {
+                        "owner" -> row.put("petId", "unknown")
+                        "duplicate" -> rows.put(row)
+                        "photoFile" -> row.remove("photoFile")
+                        "invalidDate" -> row.put("date", "2026-02-29")
+                    }
+                    if (failure != "missing") data.put("healthEntries", rows)
+                }
+                assertTrue(failure, runCatching { restorer.previewFromStream(bytes.inputStream(), password) }.isFailure)
+                assertTrue(failure, runCatching { restorer.restoreFromStream(bytes.inputStream(), password) }.isFailure)
+                assertEquals(local, db.petDao().list().single())
+                assertFalse(PetWorldRecoveryJournal(context).hasPending())
+            }
+        } finally {
+            db.close()
         }
     }
 

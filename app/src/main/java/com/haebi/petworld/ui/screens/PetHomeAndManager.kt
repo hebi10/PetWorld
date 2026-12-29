@@ -55,7 +55,8 @@ import com.haebi.petworld.data.summarizeCare
 import com.haebi.petworld.data.room.CareEntity
 import com.haebi.petworld.data.PetPhotoStore
 import com.haebi.petworld.data.PetProfile
-import com.haebi.petworld.data.ageLabel
+import com.haebi.petworld.data.growthAge
+import com.haebi.petworld.data.room.HealthEntryEntity
 import com.haebi.petworld.data.identity
 import com.haebi.petworld.data.displayValue
 import com.haebi.petworld.ui.components.PetAvatar
@@ -103,6 +104,7 @@ fun PetHomeScreen(
     onViewRecord: (String) -> Unit,
     onViewType: (CareType) -> Unit,
     onSaveChecklist: suspend (AdoptionChecklist) -> Result<Unit>,
+    growth: HealthEntryEntity? = null,
     expandedLayout: Boolean = false,
     today: LocalDate = LocalDate.now(),
 ) {
@@ -118,7 +120,7 @@ fun PetHomeScreen(
     }
     val mainContent: @Composable () -> Unit = {
         if (all) Text("모두의 하루", style = MaterialTheme.typography.headlineMedium)
-        else PetHomeIntro(selected, today, todayRecords.size, onEdit)
+        else PetHomeIntro(selected, today, todayRecords.size, growth, onEdit)
         schedule()
         QuickActions(onQuickAdd, onAddType)
         if (!expandedLayout) recentSection()
@@ -166,6 +168,7 @@ private fun PetHomeIntro(
     selected: PetProfile,
     today: LocalDate,
     todayCount: Int,
+    growth: HealthEntryEntity?,
     onEdit: () -> Unit,
 ) {
     BoxWithConstraints(
@@ -196,8 +199,7 @@ private fun PetHomeIntro(
             val profileSummary = listOfNotNull(
                 today.format(homeDayFormat),
                 selected.breed.takeIf { it.isNotBlank() },
-                if (selected.birthday != null || selected.estimatedAgeYears != null)
-                    selected.ageLabel(today) else null,
+                growthAge(selected, growth, today).takeUnless { it == "나이 미상" },
             )
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
