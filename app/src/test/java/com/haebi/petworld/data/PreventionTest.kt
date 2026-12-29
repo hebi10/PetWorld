@@ -27,6 +27,24 @@ class PreventionTest {
         assertTrue(healthSchedules(plan.copy(status = "취소").row("p", "백신 A", date), true).isEmpty())
     }
 
+    @Test fun linkingLaterPreservesOriginalDateEvidenceAndOtherAppointments() {
+        val first = plan.copy(status = "실시").row("a", "A", date).copy(photoFile = "pet-1.jpg")
+        val next = plan.row("a", "A", "2026-05-03").copy(photoFile = "pet-2.jpg")
+        val other = next.copy(id = "unrelated", petId = "b")
+        val linked = next.linkAfter(first)
+        assertEquals(next.id, linked.id)
+        assertEquals(next.photoFile, linked.photoFile)
+        assertEquals(first.id, linked.prevention().previousId)
+        assertEquals(date, first.date)
+        assertTrue(runCatching { other.linkAfter(first) }.isFailure)
+        assertTrue(runCatching { next.copy(date = date).linkAfter(first) }.isFailure)
+        assertTrue(runCatching { linked.linkAfter(first) }.isFailure)
+        assertTrue(runCatching { next.linkAfter(next) }.isFailure)
+        assertTrue(runCatching { checkPreventionLinks(listOf(first, linked, linked.copy(id = "duplicate"))) }.isFailure)
+        val cancelled = linked.prevention().copy(status = "취소").row("a", linked.title, linked.date, linked)
+        checkPreventionLinks(listOf(first, cancelled, linked.copy(id = "replacement")))
+    }
+
     @Test fun nextDoseStaysLinkedWhenRescheduledAndCannotCrossPets() {
         val first = plan.copy(status = "실시").row("a", "A", date)
         val second = plan.copy(previousId = first.id).row("a", "A", "2026-05-01")

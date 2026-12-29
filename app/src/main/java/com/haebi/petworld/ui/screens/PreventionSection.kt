@@ -23,6 +23,7 @@ internal fun PreventionSection(
     store: PetPhotoStore, records: List<CareEntity>, save: suspend (HealthChange) -> Result<Unit>,
     requested: String? = null, opened: () -> Unit = {},
 ) {
+    var linkId by rememberSaveable { mutableStateOf<String?>(null) }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(requested) {
         if (requested != null) {
@@ -58,6 +59,9 @@ internal fun PreventionSection(
                 Text(healthReminderLabel(reminder, routines.failed))
             }
             if (event.status == "실시") {
+                if (following[item.id].orEmpty().none { it.prevention().status != "취소" }) {
+                    TextButton(onClick = { linkId = item.id }) { Text("다음 차수 연결") }
+                }
                 val measures = records.filter { it.petId == pet.id && it.weightGrams != null &&
                     it.localDate().toString() == item.date }
                 if (measures.isNotEmpty()) Text("같은 날 체중  " + measures.joinToString { it.displayValue() })
@@ -74,6 +78,11 @@ internal fun PreventionSection(
             }
         }
         if (list.size > limit) TextButton(onClick = { limit += 12 }) { Text("이전 내역 더 보기") }
+    }
+    linkId?.let { id ->
+        list.find { it.id == id }?.let { parent ->
+            key(parent.id) { NextPrevention(pet, parent, list, save) { linkId = null } }
+        }
     }
     editId?.let { id ->
         val old = list.find { it.id == id }
@@ -97,17 +106,62 @@ internal fun PreventionSection(
 }
 
 @Composable
-private fun PreventionEditor(
+private fun NextPrevention(
+    pet: PetProfile, parent: HealthEntryEntity, rows: List<HealthEntryEntity>,
+    save: suspend (HealthChange) -> Result<Unit>, close: () -> Unit,
+) {
+    val initial = remember { parent }
+    val event = remember { initial.prevention() }
+    val choices = remember(rows) { rows.filter { it.canFollow(initial) } }
+    var existingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var day by rememberSaveable { mutableStateOf("") }
+    var time by rememberSaveable { mutableStateOf(event.time) }
+    var dose by rememberSaveable { mutableStateOf("") }
+    var notify by rememberSaveable { mutableStateOf(false) }
+    HealthDialog("${pet.name}의 다음 차수 연결", close, onSave = {
+        if (existingId == null) {
+            if (day <= initial.date) throw HealthInputError("실시일 이후의 예정일을 선택해 주세요.")
+            val next = Prevention(event.category, dose.trim(), event.clinic, "", "예정", time,
+                previousId = initial.id).row(pet.id, initial.title, day)
+            save(HealthChange(next, notify = notify, linkFrom = initial))
+        } else {
+            val selected = choices.find { it.id == existingId }
+                ?: throw HealthInputError("예약이 바뀌었어요. 다시 선택해 주세요.")
+            save(HealthChange(selected.linkAfter(initial), selected, linkFrom = initial))
+        }
+    }) {
+        Text("${initial.date} 실시 · ${initial.title} ${event.dose}")
+        if (choices.isNotEmpty()) {
+            Text("저장된 예약을 선택하면 날짜와 알림은 그대로 유지돼요.")
+            choices.forEach { item ->
+                val value = item.prevention()
+                FilterChip(selected = item.id == existingId, onClick = { existingId = item.id },
+                    label = { Text("${item.date} ${value.time} · ${item.title} ${value.dose} · ${value.clinic}".trimEnd(' ', '·')) })
+            }
+            FilterChip(selected = existingId == null, onClick = { existingId = null }, label = { Text("새 일정 만들기") })
+        }
+        if (existingId == null) {
+            HealthDate("다음 예정일", day, { day = it })
+            HealthText("다음 차수 (선택)", dose, { dose = it }, 20)
+            HealthTime("예정 시각", time) { time = it }
+            HealthReminder(notify) { notify = it }
+        }
+    }
+}
+
+@Composable
+internal fun PreventionEditor(
     pet: PetProfile, old: HealthEntryEntity?, legacy: String?, today: LocalDate,
     armed: Boolean, alarmTime: String?, store: PetPhotoStore,
     save: suspend (HealthChange) -> Result<Unit>, close: () -> Unit,
+    past: Boolean = false,
 ) {
     val start = old?.prevention()
     val originalDay = old?.date ?: legacy ?: today.toString()
-    var status by rememberSaveable { mutableStateOf(start?.status ?: "예정") }
+    var status by rememberSaveable { mutableStateOf(start?.status ?: if (past) "실시" else "예정") }
     var type by rememberSaveable { mutableStateOf(start?.category ?: "접종") }
     var title by rememberSaveable { mutableStateOf(old?.title.orEmpty()) }
-    var day by rememberSaveable { mutableStateOf(originalDay) }
+    var day by rememberSaveable { mutableStateOf(if (past) "" else originalDay) }
     var dose by rememberSaveable { mutableStateOf(start?.dose.orEmpty()) }
     var clinic by rememberSaveable { mutableStateOf(start?.clinic.orEmpty()) }
     var memo by rememberSaveable { mutableStateOf(start?.memo.orEmpty()) }
@@ -121,6 +175,7 @@ private fun PreventionEditor(
     val addingNext = done && next.isNotEmpty() && start?.status != "실시"
     HealthDialog("${pet.name}의 예방 기록", close, onSave = {
         if (title.isBlank()) throw HealthInputError("항목 이름을 입력해 주세요.")
+        if (day.isEmpty()) throw HealthInputError("확인한 접종일을 선택해 주세요.")
         if (done && day > today.toString()) throw HealthInputError("실시일은 오늘까지 선택해 주세요.")
         if (addingNext && next <= day) throw HealthInputError("다음 예정일은 실시일 이후로 선택해 주세요.")
         val scheduled = start?.scheduled?.ifBlank { null } ?:
@@ -135,7 +190,7 @@ private fun PreventionEditor(
         if (legacy != null) Text("저장하면 기존 예정일을 이 수첩에서 관리합니다. 돌봄 완료 내역은 유지돼요.")
         PetFormOptions("유형", listOf("접종", "검진", "구충"), type, { it }) { type = it }
         val options = when {
-            start?.status == "실시" -> listOf("실시")
+            past || start?.status == "실시" -> listOf("실시")
             start == null && legacy == null -> listOf("예정", "실시")
             else -> listOf("예정", "실시", "취소")
         }

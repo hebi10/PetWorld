@@ -16,6 +16,7 @@ internal data class HealthChange(
     val next: HealthEntryEntity? = null,
     val legacyDate: String? = null,
     val correctionReason: String? = null,
+    val linkFrom: HealthEntryEntity? = null,
 )
 
 internal data class HealthState(
@@ -89,6 +90,14 @@ internal class HealthRepository(
             if (row.kind == DOSE) require(row.corrections().isEmpty())
             row.copy(photoFile = fresh ?: row.photoFile)
         }
+        change.linkFrom?.let { parent ->
+            check(dao.find(parent.id) == parent && change.next == null && fresh == null)
+            if (original == null) {
+                require(row.kind == PREVENTION && row.petId == parent.petId && row.prevention().run {
+                    status == "예정" && previousId == parent.id && category == parent.prevention().category
+                })
+            } else require(row == original.linkAfter(parent))
+        }
         val writes = listOfNotNull(value, change.next)
         change.next?.let {
             require(it.kind == PREVENTION && it.prevention().status == "예정" &&
@@ -141,7 +150,9 @@ internal class HealthRepository(
         }
         for (entry in writes) {
             dao.put(entry)
-            if (entry.kind in setOf(PREVENTION, VISIT, MEDICINE)) updateAlarms(entry, change.notify)
+            // Linking an existing booking changes only its parent, including after a restore.
+            val linkedExisting = change.linkFrom != null && original != null
+            if (!linkedExisting && entry.kind in setOf(PREVENTION, VISIT, MEDICINE)) updateAlarms(entry, change.notify)
         }
     }
 

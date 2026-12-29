@@ -10,6 +10,7 @@ internal data class GrowthFacts(
     val adopted: LocalDate?,
     val age: Int?,
     val unit: String?,
+    val askClinic: Boolean = false,
 ) {
     init {
         require(reference.year in 1900..9999 && (adopted == null || adopted.year in 1900..9999))
@@ -28,6 +29,7 @@ internal data class GrowthFacts(
         detail = JSONObject().apply {
             adopted?.let { put("adopted", it.toString()) }
             age?.let { put("age", it) }
+            if (askClinic) put("askClinic", true)
             unit?.let { put("unit", it) }
         }.toString(),
     )
@@ -36,7 +38,8 @@ internal data class GrowthFacts(
 internal fun growthFacts(row: HealthEntryEntity): GrowthFacts {
     require(row.kind == "GROWTH" && row.id == "growth:" + row.petId && row.photoFile == null)
     val data = JSONObject(row.detail)
-    require(data.keys().asSequence().all { it == "adopted" || it == "age" || it == "unit" })
+    require(data.keys().asSequence().all { it == "adopted" || it == "age" || it == "unit" || it == "askClinic" })
+    require(!data.has("askClinic") || data.get("askClinic") is Boolean)
     val age = data.opt("age")
     val unit = data.opt("unit")
     val adopted = data.opt("adopted")
@@ -45,7 +48,7 @@ internal fun growthFacts(row: HealthEntryEntity): GrowthFacts {
     require(adopted == null || adopted is String)
     return GrowthFacts(
         LocalDate.parse(row.date), (adopted as? String)?.let { LocalDate.parse(it) },
-        age as? Int, unit as? String,
+        age as? Int, unit as? String, data.optBoolean("askClinic"),
     )
 }
 

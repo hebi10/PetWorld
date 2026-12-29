@@ -110,7 +110,7 @@ internal fun ClinicalSection(
 }
 
 @Composable
-private fun SymptomEditor(
+internal fun SymptomEditor(
     pet: PetProfile, old: HealthEntryEntity?, today: LocalDate, store: PetPhotoStore,
     save: suspend (HealthChange) -> Result<Unit>, close: () -> Unit,
 ) {

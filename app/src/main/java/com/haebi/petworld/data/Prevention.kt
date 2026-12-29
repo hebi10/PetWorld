@@ -46,11 +46,23 @@ internal fun HealthEntryEntity.prevention(): Prevention = JSONObject(detail).run
         getString("status"), getString("time"), getString("scheduled"), optString("previousId"))
 }
 
+internal fun HealthEntryEntity.canFollow(parent: HealthEntryEntity): Boolean =
+    kind == PREVENTION && parent.kind == PREVENTION && petId == parent.petId &&
+        id != parent.id && date > parent.date && parent.prevention().status == "실시" &&
+        prevention().run { previousId.isEmpty() && status == "예정" && category == parent.prevention().category }
+
+internal fun HealthEntryEntity.linkAfter(parent: HealthEntryEntity): HealthEntryEntity {
+    require(canFollow(parent))
+    return prevention().copy(previousId = parent.id).row(petId, title, date, this)
+}
+
 internal fun checkPreventionLinks(rows: List<HealthEntryEntity>) {
     val library = rows.filter { it.kind == PREVENTION }.associateBy { it.id }
+    val active = mutableSetOf<String>()
     for (entry in library.values) {
         val event = entry.prevention()
         if (event.previousId.isEmpty()) continue
+        if (event.status != "취소") require(active.add(event.previousId))
         val parent = requireNotNull(library[event.previousId])
         require(parent.petId == entry.petId && parent.date < entry.date && parent.prevention().status == "실시")
     }

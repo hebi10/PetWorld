@@ -1,5 +1,6 @@
 package com.haebi.petworld.ui.screens
 
+import androidx.compose.material3.FilterChip
 import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -89,6 +90,7 @@ internal fun GrowthSection(
                 Text("${facts.reference} 기준 약 ${facts.age}${growthUnitLabel(facts.unit)}",
                     style = MaterialTheme.typography.bodyMedium, color = secondary)
             }
+            if (facts?.askClinic == true) Text("병원에 확인할 일 · 나이와 접종 이력")
             facts?.adopted?.let { Text("입양일  $it", style = MaterialTheme.typography.bodyMedium) }
             PetSecondaryButton(
                 if (row == null) "성장 정보 입력" else "성장 정보 수정",
@@ -132,7 +134,7 @@ internal fun GrowthSection(
 }
 
 @Composable
-private fun GrowthEditor(
+internal fun GrowthEditor(
     pet: PetProfile,
     facts: GrowthFacts?,
     today: LocalDate,
@@ -142,6 +144,7 @@ private fun GrowthEditor(
     val scope = rememberCoroutineScope()
     var adopted by rememberSaveable { mutableStateOf(facts?.adopted?.toString()) }
     var reference by rememberSaveable { mutableStateOf((facts?.reference ?: today).toString()) }
+    var askClinic by rememberSaveable { mutableStateOf(facts?.askClinic == true) }
     var age by rememberSaveable { mutableStateOf(facts?.age?.toString().orEmpty()) }
     var unit by rememberSaveable { mutableStateOf(facts?.unit ?: "M") }
     var saving by remember { mutableStateOf(false) }
@@ -192,6 +195,8 @@ private fun GrowthEditor(
                         }
                     }
                 }
+                FilterChip(selected = askClinic, enabled = !saving, onClick = { askClinic = !askClinic },
+                    label = { Text(if (askClinic) "✓ 병원에 확인할 일 · 나이와 접종 이력" else "나이·접종 이력을 병원에 확인할 일로 남기기") })
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
@@ -205,7 +210,7 @@ private fun GrowthEditor(
                     require(adoption == null || adoption <= today) { "입양일은 오늘까지 선택해 주세요." }
                     require(adoption == null || birth == null || adoption >= birth) { "입양일이 생일보다 빨라요." }
                     require(base <= today || age.isBlank()) { "추정 기준일은 오늘까지 선택해 주세요." }
-                    GrowthFacts(base, adoption, age.toIntOrNull(), unit.takeIf { age.isNotBlank() }).toRow(pet.id)
+                    GrowthFacts(base, adoption, age.toIntOrNull(), unit.takeIf { age.isNotBlank() }, askClinic).toRow(pet.id)
                 }
                 if (updated.isFailure) {
                     error = updated.exceptionOrNull()?.message ?: "성장 정보를 확인해 주세요."
@@ -237,7 +242,10 @@ private fun GrowthEditor(
             if (isAdoption) adopted?.let { LocalDate.parse(it) } ?: today else LocalDate.parse(reference),
             today,
             { day ->
-                if (isAdoption) adopted = day.toString() else reference = day.toString()
+                if (isAdoption) {
+                    if (facts == null && (adopted == null || reference == adopted)) reference = day.toString()
+                    adopted = day.toString()
+                } else reference = day.toString()
                 error = null
             },
             { picker = null },

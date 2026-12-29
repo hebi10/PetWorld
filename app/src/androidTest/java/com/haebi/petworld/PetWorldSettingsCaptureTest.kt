@@ -161,6 +161,17 @@ class PetWorldSettingsCaptureTest {
             capture(folder, "05-report")
             tap("닫기")
             seen("요약 만들기")
+            tap("기록")
+            tap("날짜별 증상")
+            seen("나비의 증상 · 7일")
+            tap("08:20 · 식사량 변화")
+            seen("나비의 증상")
+            seen("관찰한 변화")
+            tap("저장")
+            seen("나비의 증상 · 7일")
+            seen("08:20 · 식사량 변화")
+            tap("닫기")
+            seen("관찰 기록")
         }
         runBlocking {
             check(database.healthDao().forPet(pet).toSet() == entries.toSet())

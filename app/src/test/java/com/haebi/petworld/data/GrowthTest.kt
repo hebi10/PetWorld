@@ -51,6 +51,14 @@ class GrowthTest {
         assertEquals("약 5세", growthAge(pet, row("""{"age":4,"unit":"Y"}"""), anchor.plusMonths(15)))
     }
 
+    @Test fun unansweredClinicQuestionsSurviveWithoutInventingDates() {
+        val pending = GrowthFacts(anchor, null, null, null, askClinic = true)
+        assertEquals(pending, growthFacts(pending.toRow("a")))
+        assertEquals("나이 미상", growthAge(pet, pending.toRow("a"), anchor))
+        assertTrue(!growthFacts(row("{}")).askClinic)
+        assertTrue(runCatching { growthFacts(row("""{"askClinic":"true"}""")) }.isFailure)
+    }
+
     @Test fun legacyAndUnknownAgesStayUnspecified() {
         val onlyAdoption = row("""{"adopted":"2024-03-31"}""")
         assertEquals("나이 미상", growthAge(pet, onlyAdoption, anchor))

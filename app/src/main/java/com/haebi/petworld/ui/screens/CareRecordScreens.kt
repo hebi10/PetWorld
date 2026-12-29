@@ -103,7 +103,7 @@ enum class CareRange(val label: String) {
     TODAY("오늘"), SEVEN("7일"), THIRTY("30일"), ALL("전체")
 }
 
-private fun CareRange.firstDay(today: LocalDate): LocalDate? = when (this) {
+internal fun CareRange.firstDay(today: LocalDate): LocalDate? = when (this) {
     CareRange.TODAY -> today
     CareRange.SEVEN -> today.minusDays(6)
     CareRange.THIRTY -> today.minusDays(29)
