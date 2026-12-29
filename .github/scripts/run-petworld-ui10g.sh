@@ -66,7 +66,7 @@ for mode in light dark; do
   done
 done
 
-backup_restore_tests=5
+backup_restore_tests=6
 run_instrumentation "backup-restore" "${PACKAGE}.BackupRestoreDeviceTest" "$backup_restore_tests" || status=1
 adb logcat -d -t 2000 > "$OUTPUT/logcat.txt" || true
 
