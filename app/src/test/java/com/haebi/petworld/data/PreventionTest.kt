@@ -26,6 +26,17 @@ class PreventionTest {
         assertTrue(healthSchedules(plan.copy(status = "취소").row("p", "백신 A", date), true).isEmpty())
     }
 
+    @Test fun nextDoseStaysLinkedWhenRescheduledAndCannotCrossPets() {
+        val first = plan.copy(status = "실시").row("a", "A", date)
+        val second = plan.copy(previousId = first.id).row("a", "A", "2026-05-01")
+        val moved = second.prevention().row("a", "A", "2026-05-03", second)
+        assertEquals(first.id, moved.prevention().previousId)
+        checkPreventionLinks(listOf(first, moved))
+        assertTrue(runCatching { checkPreventionLinks(listOf(first, moved.copy(petId = "b"))) }.isFailure)
+        assertTrue(runCatching { checkPreventionLinks(listOf(moved)) }.isFailure)
+        assertTrue(runCatching { checkPreventionLinks(listOf(first, moved.copy(date = date))) }.isFailure)
+    }
+
     @Test fun actualDayAndNextAppointmentAreIndependent() {
         val record = plan.copy(status = "실시", scheduled = date).row("p", "백신 A", "2026-04-20")
         val next = plan.copy(dose = "3").row("p", "백신 A", "2026-05-01")

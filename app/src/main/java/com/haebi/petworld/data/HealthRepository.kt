@@ -87,6 +87,9 @@ internal class HealthRepository(
                 it.photoFile == null && dao.find(it.id) == null)
         }
         validateHealthData(listOf(pet), writes)
+        if (row.kind == PREVENTION) {
+            checkPreventionLinks(dao.forPet(pet.id).filterNot { it.id == row.id } + writes)
+        }
         if (row.kind == SYMPTOM || row.kind == VISIT) {
             val existing = dao.forPet(pet.id).filterNot { it.id == row.id }
             validateClinicalLinks(existing + writes, db.careDao().listForPet(pet.id))

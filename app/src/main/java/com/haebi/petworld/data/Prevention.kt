@@ -17,6 +17,7 @@ internal data class Prevention(
     val status: String,
     val time: String,
     val scheduled: String = "",
+    val previousId: String = "",
 ) {
     init {
         require(category in setOf("접종", "검진", "구충"))
@@ -36,12 +37,23 @@ internal data class Prevention(
                 put("status", status)
                 put("time", time)
                 put("scheduled", scheduled)
+                put("previousId", previousId)
             }.toString(), old?.photoFile)
 }
 
 internal fun HealthEntryEntity.prevention(): Prevention = JSONObject(detail).run {
     Prevention(getString("category"), getString("dose"), getString("clinic"), getString("memo"),
-        getString("status"), getString("time"), getString("scheduled"))
+        getString("status"), getString("time"), getString("scheduled"), optString("previousId"))
+}
+
+internal fun checkPreventionLinks(rows: List<HealthEntryEntity>) {
+    val library = rows.filter { it.kind == PREVENTION }.associateBy { it.id }
+    for (entry in library.values) {
+        val event = entry.prevention()
+        if (event.previousId.isEmpty()) continue
+        val parent = requireNotNull(library[event.previousId])
+        require(parent.petId == entry.petId && parent.date < entry.date && parent.prevention().status == "실시")
+    }
 }
 
 // Managed alarms use the same device consent and rescheduling path as ordinary care.

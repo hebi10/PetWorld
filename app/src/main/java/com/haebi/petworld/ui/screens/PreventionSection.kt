@@ -19,7 +19,7 @@ internal enum class HealthTopic(val label: String) {
 @Composable
 internal fun PreventionSection(
     pet: PetProfile, book: HealthState, routines: RoutineState, today: LocalDate,
-    store: PetPhotoStore, save: suspend (HealthChange) -> Result<Unit>,
+    store: PetPhotoStore, records: List<CareEntity>, save: suspend (HealthChange) -> Result<Unit>,
 ) {
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var limit by rememberSaveable { mutableIntStateOf(12) }
@@ -29,6 +29,7 @@ internal fun PreventionSection(
             .partition { it.prevention().status == "예정" }
         plans.sortedBy { it.date } + history.sortedByDescending { it.date }
     }
+    val following = remember(list) { list.groupBy { it.prevention().previousId } }
     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
         Text("예방수첩", style = MaterialTheme.typography.titleLarge)
         Text("병원에서 확인한 날짜를 입력해 주세요. 지난 기록만 남길 수도 있어요.")
@@ -46,8 +47,16 @@ internal fun PreventionSection(
             Text("${event.category} · ${item.title} ${event.dose}".trim(), style = MaterialTheme.typography.titleMedium)
             Text("$status  ${item.date}" + if (pending) "  ${event.time}" else "")
             if (pending) Text(if (alert?.confirmed == true && reminderAllowed()) "알림 켜짐" else "알림 꺼짐")
+            if (event.status == "실시") {
+                val measures = records.filter { it.petId == pet.id && it.weightGrams != null &&
+                    it.localDate().toString() == item.date }
+                if (measures.isNotEmpty()) Text("같은 날 체중  " + measures.joinToString { it.displayValue() })
+            }
             if (event.scheduled.isNotEmpty() && event.scheduled != item.date) Text("처음 예정일  ${event.scheduled}")
             if (event.clinic.isNotBlank()) Text(event.clinic)
+            following[item.id].orEmpty().forEach { linked ->
+                Text("다음 기록  ${linked.date} · ${linked.title} ${linked.prevention().dose} · ${linked.prevention().status}")
+            }
             if (event.memo.isNotBlank()) Text(event.memo)
             TextButton(onClick = { editId = item.id }) {
                 Text((if (pending) "실시 기록 · 일정 변경" else "기록 보기 및 수정") +
@@ -97,10 +106,11 @@ private fun PreventionEditor(
         if (addingNext && next <= day) throw HealthInputError("다음 예정일은 실시일 이후로 선택해 주세요.")
         val scheduled = start?.scheduled?.ifBlank { null } ?:
             originalDay.takeIf { start?.status == "예정" || legacy != null }.orEmpty()
-        val entry = Prevention(type, dose.trim(), clinic.trim(), memo.trim(), status, time, scheduled)
-        val followUp = if (addingNext) Prevention(type, nextDose.trim(), clinic.trim(), "", "예정", time)
+        val entry = Prevention(type, dose.trim(), clinic.trim(), memo.trim(), status, time, scheduled, start?.previousId.orEmpty())
+        val row = entry.row(pet.id, title, day, old)
+        val followUp = if (addingNext) Prevention(type, nextDose.trim(), clinic.trim(), "", "예정", time, previousId = row.id)
             .row(pet.id, title, next) else null
-        save(HealthChange(entry.row(pet.id, title, day, old), old, image,
+        save(HealthChange(row, old, image,
             notify && (planned || addingNext), followUp, legacy))
     }) {
         if (legacy != null) Text("저장하면 기존 예정일을 이 수첩에서 관리합니다. 돌봄 완료 내역은 유지돼요.")
