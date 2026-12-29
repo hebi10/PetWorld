@@ -1,5 +1,9 @@
 package com.haebi.petworld.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.haebi.petworld.ui.screens.withRecentFood
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.catch
 import com.haebi.petworld.ui.components.PetSegmentedOptions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.shape.CircleShape
@@ -185,6 +189,7 @@ internal fun PetWorldApp(
     var careEditorType by rememberSaveable { mutableStateOf<CareType?>(null) }
     var careEditId by rememberSaveable { mutableStateOf<String?>(null) }
     var careDetailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var requestedMealId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTypeFilter by rememberSaveable { mutableStateOf<CareType?>(null) }
     var selectedRange by rememberSaveable { mutableStateOf(CareRange.SEVEN) }
     var statisticsRange by rememberSaveable { mutableStateOf(CareRange.THIRTY) }
@@ -223,6 +228,7 @@ internal fun PetWorldApp(
         routinePage = page
     }
     fun recordFor(petId: String, type: CareType? = null, recordId: String? = null) {
+        requestedMealId = null
         targetPet = petId
         pendingType = type
         pendingRecord = recordId
@@ -308,6 +314,19 @@ internal fun PetWorldApp(
     val petFeed = (careFeed as? CareFeedState.Ready)?.takeIf { it.petId == current?.id }
     val scopedFeed = petFeed?.takeIf { it.scope == readScope }
     val records = scopedFeed?.entries.orEmpty()
+    // Timeline entries may contain only the current detail. Query one meal independently of its filters.
+    // Keep the same collection while the sheet hands the chosen meal to the editor.
+    val recentFood = if (current != null && (choosingCareType ||
+            (careEditorType == CareType.FOOD && careEditId == null))) {
+        key(current.id) {
+            val latest = remember(current.id) {
+                observeCareHistory(CareHistoryRequest(current.id, CareType.FOOD, null, null, limit = 1))
+                    .map { page -> page.entries.firstOrNull { it.petId == current.id && it.type == CareType.FOOD.name } }
+                    .catch { emit(null) }
+            }
+            latest.collectAsStateWithLifecycle(initialValue = null).value
+        }
+    } else null
     val recordCounts = petFeed?.recordCounts.orEmpty()
     val timelineVisible = tab == PrimaryTab.RECORDS && careEditorType == null &&
         (careDetailId == null || expandedUi)
@@ -321,7 +340,8 @@ internal fun PetWorldApp(
         PrimaryTab.HEALTH -> "건강으로"
         else -> "목록으로"
     }
-    fun startCare(type: CareType, existingId: String? = null) {
+    fun startCare(type: CareType, existingId: String? = null, mealId: String? = null) {
+        requestedMealId = mealId
         careEditorType = type
         careEditId = existingId
         choosingCareType = false
@@ -594,6 +614,8 @@ internal fun PetWorldApp(
                             targetLabel = current.identity(petState.activeProfiles),
                             type = chosenType,
                             existing = existingCare,
+                            recentFood = recentFood,
+                            prefillFood = recentFood != null && requestedMealId == recentFood.id,
                             photoStore = photoStore,
                             onSave = onSaveCare,
                             onSaved = { saved ->
@@ -795,6 +817,17 @@ internal fun PetWorldApp(
                         showSwitcher = true
                     }) { Text("변경") }
                     TextButton(onClick = { choosingCareType = false }) { Text("닫기") }
+                }
+                if (recentFood != null) {
+                    val meal = CareDraft(petId = current.id, type = CareType.FOOD,
+                        occurredAt = now.toEpochMilli(), timezoneId = zone.id).withRecentFood(recentFood)
+                    if (meal != null) {
+                        PetSecondaryButton(
+                            label = "최근 ${meal.foodKind.label} ${meal.amount}${meal.foodUnit.label} 불러오기",
+                            onClick = { startCare(CareType.FOOD, mealId = recentFood.id) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
                 Column(
                     Modifier.fillMaxWidth()

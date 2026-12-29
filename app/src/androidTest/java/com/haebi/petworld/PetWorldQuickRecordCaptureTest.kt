@@ -1,5 +1,9 @@
 package com.haebi.petworld
 
+import com.haebi.petworld.data.CareDraft
+import com.haebi.petworld.data.CareType
+import com.haebi.petworld.data.toEntity
+import java.time.ZoneId
 import android.content.Context
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -65,6 +69,7 @@ class PetWorldQuickRecordCaptureTest {
                     if (mode == ThemeMode.LIGHT) {
                         verifyOptionalStoolCondition()
                         verifySavingOutsideThePreviousTypeFilter()
+                        verifyRecentMealOutsideWaterFilter()
                     }
                 }
                 assertTrue(File(folder, "S05-quick-record-sheet.png").isFile)
@@ -185,6 +190,32 @@ class PetWorldQuickRecordCaptureTest {
         device.pressBack()
         seen("유형: 음수")
         seen("기록 1건")
+    }
+
+    private fun verifyRecentMealOutsideWaterFilter() {
+        val original = CareDraft(
+            petId = petId, type = CareType.FOOD, timezoneId = ZoneId.systemDefault().id,
+            occurredAt = System.currentTimeMillis() - 10L * 86_400_000L,
+            amount = "40", consumedAmount = "30", foodProductName = "기본 사료", note = "지난 관찰",
+        ).toEntity()
+        val dao = database.careDao()
+        runBlocking { dao.insertAll(listOf(original)) }
+        tap("기록 추가")
+        tap("최근 사료 40g 불러오기")
+        seen("나비 · 식사 기록")
+        seen("기본 사료")
+        runBlocking { assertEquals(1, dao.listForPet(petId).count { it.type == "FOOD" }) }
+        tap("기록 저장")
+        seen("나비의 식사 기록")
+        val meals = runBlocking { dao.listForPet(petId).filter { it.type == "FOOD" } }
+        assertEquals(2, meals.size)
+        val saved = meals.single { it.id != original.id }
+        assertEquals(original.foodServedMilli, saved.foodServedMilli)
+        assertEquals(original.foodProductName, saved.foodProductName)
+        assertNull(saved.foodConsumedMilli)
+        assertTrue(saved.occurredAt > original.occurredAt)
+        assertTrue(saved.note.isEmpty())
+        assertEquals(original, meals.single { it.id == original.id })
     }
 
     private fun selectUrineAndWaitForStoolOptionsToHide() {
