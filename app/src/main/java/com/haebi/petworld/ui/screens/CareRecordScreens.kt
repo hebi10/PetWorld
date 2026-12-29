@@ -1,13 +1,25 @@
 package com.haebi.petworld.ui.screens
 
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.material3.TextButton
+import com.haebi.petworld.ui.components.PetSegmentedOptions
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import com.haebi.petworld.ui.theme.PetCorners
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,14 +28,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -43,7 +51,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,7 +65,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -80,7 +86,6 @@ import com.haebi.petworld.ui.components.PetPrimaryButton
 import com.haebi.petworld.ui.components.PetSecondaryButton
 import com.haebi.petworld.ui.components.PetSurfaceCard
 import com.haebi.petworld.ui.components.PetIcon
-import com.haebi.petworld.ui.components.PetSegmentedOptions
 import com.haebi.petworld.ui.icons.PetIcons
 import com.haebi.petworld.ui.theme.PetSpacing
 import kotlinx.coroutines.launch
@@ -195,105 +200,120 @@ fun CareRecordList(
     val placeholderListState = remember { LazyListState() }
     LaunchedEffect(loaded, request) {
         if (loaded?.request == request && page != null && page.entries.size < page.totalCount) {
-            val threshold = (page.entries.size + 3 - 5).coerceAtLeast(0)
+            // Title and filters precede the entries. Prefetch before the user reaches the last rows.
+            val threshold = (page.entries.size + 2 - 5).coerceAtLeast(0)
             snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
                 .first { it >= threshold }
             limit = minOf(page.totalCount.toLong(), limit.toLong() + CARE_HISTORY_PAGE_SIZE).toInt()
         }
     }
 
-    LazyColumn(
-        modifier = modifier,
-        state = if (page == null) placeholderListState else listState,
-        verticalArrangement = Arrangement.spacedBy(PetSpacing.small),
-    ) {
-        item(key = "record-title") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-            ) {
-                Text(
-                    "${petName}의 생활 기록",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                )
-                PetPrimaryButton(label = "기록 추가", onClick = onAdd)
-            }
-        }
-        item(key = "record-filters") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-            ) {
-                PetSecondaryButton(
-                    label = "기간: ${selectedRange.label}",
-                    onClick = { showRangePicker = true },
-                    modifier = Modifier.weight(1f),
-                )
-                PetSecondaryButton(
-                    label = "유형: ${selectedType?.label ?: "전체"}",
-                    onClick = { showTypePicker = true },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        if (failure != null) {
-            item(key = "record-error") {
-                Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-                    Text("기록을 불러오지 못했습니다.")
-                    Text(failure.message, style = MaterialTheme.typography.bodyMedium)
-                    PetSecondaryButton(label = "다시 시도", onClick = { retry++ })
-                }
-            }
-        } else if (page == null) {
-            item(key = "record-loading") {
-                CircularProgressIndicator()
-            }
-        } else {
-            item(key = "record-count") {
-                Text(
-                    "기록 ${page.totalCount}건",
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (page.entries.isEmpty()) {
-                item(key = "record-empty") {
-                    if (page.hasAnyRecords) {
-                        PetEmptyState(
-                            title = "선택한 조건에 맞는 기록이 없습니다",
-                            detail = "기간이나 유형을 바꿔 보세요.",
-                        )
-                        PetSecondaryButton(label = "필터 초기화", onClick = {
-                            onTypeChange(null)
-                            onRangeChange(CareRange.ALL)
-                        })
-                    } else {
-                        PetEmptyState(
-                            title = "아직 관찰 기록이 없습니다",
-                            detail = "기록 추가에서 직접 관찰한 내용을 남겨 보세요.",
+    Column(modifier) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            state = if (page == null) placeholderListState else listState,
+            contentPadding = PaddingValues(bottom = PetSpacing.small),
+        ) {
+            item(key = "record-title") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+                ) {
+                    Text(
+                        "${petName}의 생활 기록",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                    )
+                    if (page != null && failure == null) {
+                        Text(
+                            "기록 ${page.totalCount}건",
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+            }
+            item(key = "record-filters") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = PetSpacing.small),
+                    horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
+                ) {
+                    val bounds = Modifier.weight(1f, fill = LocalDensity.current.fontScale >= 1.3f)
+                    HistoryFilter("기간: ${selectedRange.label}", bounds) { showRangePicker = true }
+                    HistoryFilter("유형: ${selectedType?.label ?: "전체"}", bounds) { showTypePicker = true }
+                }
+            }
+            if (failure != null) {
+                item(key = "record-error") {
+                    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
+                        Text("기록을 불러오지 못했습니다.")
+                        Text(failure.message, style = MaterialTheme.typography.bodyMedium)
+                        PetSecondaryButton(label = "다시 시도", onClick = { retry++ })
+                    }
+                }
+            } else if (page == null) {
+                item(key = "record-loading") {
+                    CircularProgressIndicator()
                 }
             } else {
-                // Keep each heading inside its first row so paging indices and scroll keys stay stable.
-                itemsIndexed(page.entries, key = { _, record -> "care-${record.id}" }) { index, record ->
-                    Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.small)) {
-                        if (startsRecordDay(page.entries, index)) {
-                            Text(record.localDate().format(historyDay),
-                                modifier = Modifier.padding(top = PetSpacing.small).semantics { heading() },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (page.entries.isEmpty()) {
+                    item(key = "record-empty") {
+                        if (page.hasAnyRecords) {
+                            PetEmptyState(
+                                title = "선택한 조건에 맞는 기록이 없습니다",
+                                detail = "기간이나 유형을 바꿔 보세요.",
+                            )
+                            PetSecondaryButton(label = "필터 초기화", onClick = {
+                                onTypeChange(null)
+                                onRangeChange(CareRange.ALL)
+                            })
+                        } else {
+                            PetEmptyState(
+                                title = "아직 관찰 기록이 없습니다",
+                                detail = "아래 기록 추가를 눌러 첫 기록을 남겨 보세요.",
+                            )
                         }
-                        CareRecordCompactRow(record = record, onClick = { onView(record.id) })
+                    }
+                } else {
+                    // Keep each heading inside its first row so paging indices and scroll keys stay stable.
+                    itemsIndexed(page.entries, key = { _, record -> "care-${record.id}" }) { index, record ->
+                        val first = startsRecordDay(page.entries, index)
+                        val last = index == page.entries.lastIndex || startsRecordDay(page.entries, index + 1)
+                        Column {
+                            if (first) {
+                                Text(record.localDate().format(historyDay),
+                                    modifier = Modifier.padding(top = PetSpacing.medium, bottom = PetSpacing.small)
+                                        .semantics { heading() },
+                                    style = MaterialTheme.typography.titleSmall)
+                            }
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = groupedRowShape(first, last),
+                            ) {
+                                Column {
+                                    if (!first) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    CareRecordCompactRow(record = record, onClick = { onView(record.id) })
+                                }
+                            }
+                        }
+                    }
+                    if (loaded?.request != request) {
+                        item(key = "record-loading-more") { CircularProgressIndicator() }
                     }
                 }
-                if (loaded?.request != request) {
-                    item(key = "record-loading-more") { CircularProgressIndicator() }
-                }
             }
+        }
+        Button(
+            onClick = onAdd,
+            modifier = Modifier.align(Alignment.End).heightIn(min = PetSpacing.minTouchTarget),
+            shape = CircleShape,
+            elevation = null,
+        ) {
+            Icon(PetIcons.Add, contentDescription = null)
+            Text("기록 추가", modifier = Modifier.padding(start = PetSpacing.small))
         }
     }
 
@@ -326,6 +346,26 @@ fun CareRecordList(
     }
 }
 
+private fun groupedRowShape(first: Boolean, last: Boolean): RoundedCornerShape {
+    val top = if (first) PetCorners.group else 0.dp
+    val bottom = if (last) PetCorners.group else 0.dp
+    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+}
+
+@Composable
+private fun HistoryFilter(label: String, modifier: Modifier, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = PetSpacing.minTouchTarget),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface),
+        contentPadding = PaddingValues(horizontal = PetSpacing.medium, vertical = PetSpacing.small),
+        shape = CircleShape,
+    ) {
+        Text(label, modifier = Modifier.weight(1f, fill = false))
+        Icon(PetIcons.Expand, contentDescription = null, modifier = Modifier.size(20.dp))
+    }
+}
+
 @Composable
 private fun <T> RecordFilterPicker(
     title: String,
@@ -339,7 +379,7 @@ private fun <T> RecordFilterPicker(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         containerColor = MaterialTheme.colorScheme.surface,
-        shape = RectangleShape,
+        shape = MaterialTheme.shapes.large,
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth()
@@ -401,14 +441,9 @@ internal fun startsRecordDay(entries: List<CareEntity>, index: Int): Boolean =
 
 @Composable
 private fun CareTypeIcon(type: CareType) {
-    val icon = when (type) {
-        CareType.FOOD -> PetIcons.Food
-        CareType.WATER -> PetIcons.Water
-        CareType.ELIMINATION -> PetIcons.Elimination
-        CareType.ACTIVITY -> PetIcons.Activity
-        CareType.WEIGHT -> PetIcons.Weight
-    }
-    PetIcon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+    Icon(PetIcons.forRecord(type), contentDescription = null, modifier = Modifier
+        .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+        .padding(PetSpacing.small).size(20.dp))
 }
 
 @Composable
@@ -423,42 +458,30 @@ private fun CareRecordCompactRow(
         modifier = Modifier.fillMaxWidth()
             .clickable(role = Role.Button, onClickLabel = "${type.label} 기록 상세 보기", onClick = onClick)
             .heightIn(min = PetSpacing.minTouchTarget)
-            .padding(vertical = PetSpacing.small),
+            .padding(horizontal = PetSpacing.medium, vertical = PetSpacing.small),
         contentAlignment = Alignment.CenterStart,
     ) {
-        val stacked = showDate || maxWidth < 280.dp || LocalDensity.current.fontScale >= 1.3f
-        Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-            ) {
-                CareTypeIcon(type)
-                Text(type.label, style = MaterialTheme.typography.labelLarge,
-                    modifier = if (stacked) Modifier else Modifier.width(36.dp))
-                if (!stacked) {
-                    Text(record.displayValue(), style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f))
+        val stacked = showDate || maxWidth < 260.dp || LocalDensity.current.fontScale >= 1.3f
+        val subtle = MaterialTheme.colorScheme.onSurfaceVariant
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PetSpacing.medium),
+        ) {
+            CareTypeIcon(type)
+            Column(Modifier.weight(1f)) {
+                Text(type.label, style = MaterialTheme.typography.titleSmall)
+                Text(record.displayValue(), style = MaterialTheme.typography.bodyMedium)
+                if (record.note.isNotBlank()) {
+                    Text(record.note, style = MaterialTheme.typography.bodySmall, color = subtle,
+                        maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
-                if (record.photoFile != null) {
-                    PetIcon(PetIcons.Attachment, contentDescription = "사진 첨부", modifier = Modifier.size(18.dp))
-                }
-                Text(
-                    time, style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.End,
-                    modifier = if (stacked) Modifier.weight(1f) else Modifier,
-                )
+                if (stacked) Text(time, style = MaterialTheme.typography.labelMedium, color = subtle)
             }
-            if (stacked) Text(record.displayValue(), style = MaterialTheme.typography.bodyLarge)
-            if (record.note.isNotBlank()) {
-                Text(
-                    record.note, style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
+            if (record.photoFile != null) {
+                PetIcon(PetIcons.Attachment, contentDescription = "사진 첨부", modifier = Modifier.size(18.dp))
             }
+            if (!stacked) Text(time, style = MaterialTheme.typography.labelLarge, color = subtle)
         }
     }
 }
@@ -517,12 +540,11 @@ fun CareRecordDetail(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall)) {
-        RecordMetadataField("작성 시각", record.displayRecordTime(record.createdAt))
-        RecordMetadataField(
-            "수정 시각",
-            if (record.hasBeenEdited()) record.displayRecordTime(record.updatedAt)
-            else "수정 내역 없음",
-        )
+        Text("작성 시각 · ${record.displayRecordTime(record.createdAt)}",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if (record.hasBeenEdited()) "수정 시각 · ${record.displayRecordTime(record.updatedAt)}"
+            else "수정 내역 없음", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (error != null) {
         Text(error.orEmpty(), color = MaterialTheme.colorScheme.error,
@@ -544,7 +566,7 @@ fun CareRecordDetail(
             onDismissRequest = { if (!deleting) confirmDelete = false },
             title = { Text("${petName}의 ${type.label} 기록을 삭제할까요?") },
             containerColor = MaterialTheme.colorScheme.surface,
-            shape = RectangleShape,
+            shape = MaterialTheme.shapes.large,
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -554,7 +576,7 @@ fun CareRecordDetail(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        shape = RectangleShape,
+                        shape = MaterialTheme.shapes.large,
                     ) {
                         Column(
                             modifier = Modifier.padding(PetSpacing.medium),
@@ -577,7 +599,7 @@ fun CareRecordDetail(
             confirmButton = {
                 OutlinedButton(
                     modifier = Modifier.heightIn(min = PetSpacing.minTouchTarget),
-                    shape = RectangleShape,
+                    shape = MaterialTheme.shapes.medium,
                     enabled = !deleting,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     onClick = {
