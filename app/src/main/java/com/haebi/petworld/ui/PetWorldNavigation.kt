@@ -840,9 +840,11 @@ internal fun PetWorldApp(
                                             when (topic) {
                                                 HealthTopic.GROWTH -> Unit
                                                 HealthTopic.CLINIC -> ClinicalSection(
+                                                    retryRoutines,
                                                     current, book, routines, records, today, photoStore, saveHealth,
                                                     pendingSymptom == current.id, { pendingSymptom = null })
                                                 HealthTopic.PREVENTION_BOOK -> PreventionSection(
+                                                    retryRoutines,
                                                     current, book, routines, today, photoStore, saveHealth)
                                             }
                                         }

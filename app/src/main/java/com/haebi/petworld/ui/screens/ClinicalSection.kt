@@ -17,6 +17,7 @@ import java.time.temporal.ChronoUnit
 
 @Composable
 internal fun ClinicalSection(
+    retryRoutines: () -> Unit,
     pet: PetProfile, book: HealthState, routines: RoutineState, records: List<CareEntity>,
     today: LocalDate, store: PetPhotoStore, save: suspend (HealthChange) -> Result<Unit>,
     openSymptom: Boolean, consumed: () -> Unit,
@@ -62,9 +63,8 @@ internal fun ClinicalSection(
                 if (visit.tests.isNotEmpty()) Text("검사 결과  ${visit.tests}")
                 if (visit.prescription.isNotEmpty()) Text("처방  ${visit.prescription}")
                 if (visit.followUp.isNotEmpty()) {
-                    val alert = routines.rows.any { it.id.startsWith(row.alarmPrefix()) && it.confirmed && !it.paused }
-                    Text("재진  ${visit.followUp} ${visit.time} · " +
-                        if (alert && reminderAllowed()) "알림 켜짐" else "알림 꺼짐")
+                    val reminder = routines.healthReminder { it.id.startsWith(row.alarmPrefix()) }
+                    Text("재진  ${visit.followUp} ${visit.time} · ${healthReminderLabel(reminder, routines.failed)}")
                 }
                 for (id in visit.links) byId[id]?.let { link ->
                     TextButton(onClick = { editor = id }) { Text("연결된 기록 · ${link.date} ${link.title}") }
@@ -87,10 +87,16 @@ internal fun ClinicalSection(
             when {
                 id == "newSymptom" || current?.kind == SYMPTOM ->
                     SymptomEditor(pet, current, today, store, save) { editor = null }
-                id == "newVisit" || current?.kind == VISIT -> VisitEditor(
-                    pet, current, rows, records, today, store, current != null && routines.rows.any {
-                        it.id.startsWith(current.alarmPrefix()) && it.confirmed && !it.paused
-                    }, save, { editor = null })
+                id == "newVisit" || current?.kind == VISIT -> {
+                    val reminder = if (current != null && current.visit().followUp.isNotEmpty()) {
+                        routines.healthReminder { it.id.startsWith(current.alarmPrefix()) }
+                    } else HealthReminderState()
+                    if (reminder == null) {
+                        HealthReminderUnavailableDialog(routines.failed, retryRoutines) { editor = null }
+                    } else {
+                        VisitEditor(pet, current, rows, records, today, store, reminder.enabled, save, { editor = null })
+                    }
+                }
             }
         }
     }
