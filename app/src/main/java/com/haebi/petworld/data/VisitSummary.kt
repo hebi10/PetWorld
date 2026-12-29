@@ -115,7 +115,7 @@ internal fun visitSummary(
     }
     if (ReportPart.UPCOMING in scope.parts) {
         val today = created.toLocalDate().toString()
-        val future = mutableListOf<String>()
+        val future = mutableListOf<Pair<String, HealthEntryEntity?>>()
         for (row in own) {
             val appointment = when {
                 row.kind == VISIT && ReportPart.CLINIC in scope.parts -> row.visit().run {
@@ -126,17 +126,16 @@ internal fun visitSummary(
                 }
                 else -> null
             }
-            if (appointment != null) {
-                future.add(appointment)
-                used.add(row)
-            }
+            if (appointment != null) future.add(appointment to row)
         }
         if (ReportPart.PREVENT in scope.parts) {
             pet.adoptionChecklist.nextVaccinationDate?.takeIf { it.toString() >= today }?.let {
-                future.add("$it · 접종 예정 (종류 미상)")
+                future.add("$it · 접종 예정 (종류 미상)" to null)
             }
         }
-        section(ReportPart.UPCOMING, future.sorted().take(10))
+        val displayed = future.sortedBy { it.first }.take(10)
+        displayed.mapNotNullTo(used) { it.second }
+        section(ReportPart.UPCOMING, displayed.map { it.first })
     }
     if (ReportPart.DAILY in scope.parts) {
         val daily = care.filter { it.type != CareType.WEIGHT.name }

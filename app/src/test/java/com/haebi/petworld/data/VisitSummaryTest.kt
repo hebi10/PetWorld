@@ -36,6 +36,18 @@ class VisitSummaryTest {
         assertEquals(2, report.records.size)
     }
 
+    @Test fun upcomingOriginalsMatchOnlyTheTenAppointmentsShownInTheSummary() {
+        val appointment = Prevention("검진", "", "", "", "예정", "10:00")
+        val future = (1L..11L).map { offset ->
+            appointment.row(pet.id, "예약-$offset", date.plusDays(offset).toString())
+        }
+        val summary = visitSummary(pet, emptyList(), future.reversed(), scope, created)
+        assertEquals(future.take(10), summary.sources)
+        assertEquals(future.take(10).map { it.date }, summary.lines.filter { "예약-" in it }.map { it.take(10) })
+        val withoutUpcoming = scope.copy(parts = setOf(ReportPart.PREVENT))
+        assertTrue(visitSummary(pet, emptyList(), future, withoutUpcoming, created).sources.isEmpty())
+    }
+
     @Test fun periodInProgressHasPreviousPrescriptionButNotOtherSectionsOrFutureDoses() {
         val rx = Prescription("병원 지시 메모", "2026-02-05", listOf("07:00", "20:00"), "보호자", "")
             .row("a", "약 A", "2026-01-01")
