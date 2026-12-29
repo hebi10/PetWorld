@@ -55,6 +55,14 @@ class PetProfileTest {
         assertNull(PetValidation.error(value.copy(estimatedAgeYears = "4"), today))
     }
 
+    @Test fun labelsDifferentiateMonthsBeforeFirstBirthday() {
+        val kitten = pet("a").copy(birthday = "2026-01-09")
+        assertEquals("생후 2개월", kitten.ageLabel(LocalDate.of(2026, 3, 9)))
+        assertEquals("생후 11개월", kitten.ageLabel(LocalDate.of(2026, 12, 9)))
+        assertEquals("나이 미상", kitten.ageLabel(LocalDate.of(2026, 1, 8)))
+        assertEquals("만 1세", kitten.ageLabel(LocalDate.of(2027, 1, 9)))
+    }
+
     @Test fun selectionNeverReturnsArchivedPet() {
         val profiles = listOf(pet("a", true), pet("b"), pet("c"))
         assertEquals("b", chooseActivePet(profiles, "a")?.id)
