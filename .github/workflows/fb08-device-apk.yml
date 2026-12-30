@@ -74,20 +74,19 @@ jobs:
           # Pin this specifically reviewed, main-synchronized candidate. Updating
           # the pin requires a separate trusted-main review; never accept a
           # different PR head simply because it shares an ancestor.
-          reviewed_sha = 'e9f8f988731123065f87a81940a0ca8041dcb549'
+          reviewed_sha = 'e94abbad20fe00b9fea0ff1fa76cbd10b67d851f'
           if sha != reviewed_sha:
               refuse('Candidate changed since trusted QA review')
           comparison = github('repos/' + repo + '/compare/' + sha + '...' + current_main)
-          reviewed_base = '8e67ce4d3fa143524556e65076d92a6134d245a5'
+          reviewed_base = '0271469b6bf5aa92703ac6431cc9ac597b8564ea'
           if comparison.get('merge_base_commit', {}).get('sha') != reviewed_base:
               refuse('Main and candidate no longer share the reviewed synchronized baseline')
-          # The synchronized candidate already contains the reviewed #87/#88/#89
-          # main changes. Only this preflight correction and its offline review
-          # documentation/test may now differ on trusted main.
+          # Only this candidate review and its documentation and tests may differ.
+          # Any subsequent application change requires a new reviewed pair.
           expected_main_changes = {
               '.github/workflows/fb08-device-apk.yml': 'modified',
               'docs/qa/FB-08-B_보호개발APK_검증경로.md': 'modified',
-              'scripts/ops08/test_fb08_device_preflight.py': 'added',
+              'scripts/ops08/test_fb08_device_preflight.py': 'modified',
           }
           files = comparison.get('files')
           if not isinstance(files, list) or len(files) != len(expected_main_changes):
