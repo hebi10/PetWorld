@@ -32,26 +32,87 @@ jobs:
           [[ "$EXPECTED_MAIN_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_MAIN_SHA" == "$GITHUB_SHA" ]] || { echo "::error::Final source SHA mismatch"; exit 1; }
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || { echo "::error::main changed"; exit 1; }
 
-  api29-35-36:
+  shared-apks:
+    name: Build shared debug APKs
     needs: validate-source
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout frozen main
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify and record tested commit
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          test "$actual" = "$EXPECTED"
+          echo "Tested commit: $actual" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
+
+      - name: Install Android platform
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDK_MANAGER="$(find "$SDK_ROOT/cmdline-tools" -path '*/bin/sdkmanager' -type f | head -n 1)"
+          test -n "$SDK_MANAGER"
+          "$SDK_MANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37.0" "build-tools;36.0.0"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+
+      - name: Verify Gradle wrapper
+        run: |
+          echo "497c8c2a7e5031f6aa847f88104aa80a93532ec32ee17bdb8d1d2f67a194a9c7  gradle/wrapper/gradle-wrapper.jar" | sha256sum --check
+
+      - name: Build app and instrumentation APK
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
+
+      - name: Record source and file hashes
+        run: |
+          git rev-parse HEAD > apk.commit
+          sha256sum app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk > apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: device-apks-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+          path: |
+            apk.commit
+            apk.sha256
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+  api29-35-36:
+    needs: shared-apks
     uses: ./.github/workflows/android-ui10g-integration-qa.yml
     with:
       expected_main_sha: ${{ inputs.expected_main_sha }}
 
   screenshots:
-    needs: validate-source
+    needs: shared-apks
     uses: ./.github/workflows/android-ui-screenshots.yml
     with:
       expected_main_sha: ${{ inputs.expected_main_sha }}
 
   accessibility:
-    needs: validate-source
+    needs: shared-apks
     uses: ./.github/workflows/android-accessibility-responsive-qa.yml
     with:
       expected_main_sha: ${{ inputs.expected_main_sha }}
 
   keyboard-save:
-    needs: validate-source
+    needs: shared-apks
     uses: ./.github/workflows/android-keyboard-save-qa.yml
     with:
       expected_main_sha: ${{ inputs.expected_main_sha }}
@@ -63,19 +124,19 @@ jobs:
       expected_main_sha: ${{ inputs.expected_main_sha }}
 
   quick-record:
-    needs: validate-source
+    needs: shared-apks
     uses: ./.github/workflows/android-quick-record-qa.yml
     with:
       expected_main_sha: ${{ inputs.expected_main_sha }}
 
   record-list:
-    needs: validate-source
+    needs: shared-apks
     uses: ./.github/workflows/android-record-list-qa.yml
     with:
       expected_main_sha: ${{ inputs.expected_main_sha }}
 
   settings:
-    needs: validate-source
+    needs: shared-apks
     uses: ./.github/workflows/android-settings-qa.yml
     with:
       expected_main_sha: ${{ inputs.expected_main_sha }}

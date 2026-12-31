@@ -141,6 +141,14 @@ jobs:
               latest = max(candidates, key=lambda r: (r.get('run_number', 0), r.get('run_attempt', 0)))
               if latest.get('status') != 'completed' or latest.get('conclusion') != 'success':
                   refuse('Latest main CI not successful: ' + workflow)
+          if github('repos/' + repo + '/git/ref/heads/main')['object']['sha'] != current_main:
+              refuse('Trusted main moved during preflight')
+          latest_pr = github('repos/' + repo + '/pulls/86')
+          if not (latest_pr.get('state') == 'open' and latest_pr.get('draft') and
+                  latest_pr['head']['repo']['full_name'] == repo and latest_pr['head']['sha'] == sha and
+                  latest_pr['head']['ref'] == pr['head']['ref'] and latest_pr['base']['ref'] == 'main' and
+                  latest_pr['base']['repo']['full_name'] == repo):
+              refuse('PR #86 changed during preflight')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
               out.write('reviewed_sha=' + sha + '\n')
           print('Reviewed PR SHA and required CI successful: ' + sha)

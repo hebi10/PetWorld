@@ -35,7 +35,7 @@ def program():
 class ReviewedPreflight(unittest.TestCase):
     def run_gate(self, *, requested=CANDIDATE, ref="refs/heads/main",
                  confirmation="FB08-DEVICE-APK-ONLY", merge_base=BASE,
-                 changes=None, bad_ci=False, bad_isolation=False, bad_main=False):
+                 changes=None, bad_ci=False, bad_isolation=False, bad_main=False, move=None):
         changes = copy.deepcopy(CHANGES if changes is None else changes)
         raw = WORKFLOW.read_text(encoding="utf-8")
         block = raw.split("          required = [", 1)[1].split("          ]", 1)[0]
@@ -53,6 +53,7 @@ class ReviewedPreflight(unittest.TestCase):
              "conclusion": "failure" if bad_main else "success"}
             for name in ("Android CI", "OPS-08 final main source and release policy verification")
         ]
+        seen = set()
         def github(args, **kwargs):
             self.assertEqual(args[:2], ["gh", "api"])
             endpoint = args[2]
@@ -76,6 +77,9 @@ class ReviewedPreflight(unittest.TestCase):
                 payload = {"workflow_runs": main_runs}
             else:
                 raise AssertionError("Unexpected API: " + endpoint)
+            if endpoint in seen and move and endpoint.endswith(move):
+                payload["object" if move == "main" else "head"]["sha"] = "d" * 40
+            seen.add(endpoint)
             return subprocess.CompletedProcess(args, 0, stdout=json.dumps(payload), stderr="")
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "output"
@@ -88,6 +92,15 @@ class ReviewedPreflight(unittest.TestCase):
 
     def test_reviewed_synchronized_candidate(self):
         self.run_gate()
+
+    def test_unreviewed_rebased_candidate_is_denied(self):
+        with self.assertRaisesRegex(SystemExit, "Candidate changed"):
+            self.run_gate(requested="e94abbad20fe00b9fea0ff1fa76cbd10b67d851f")
+
+    def test_recheck_after_ci(self):
+        for move in ("main", "pulls/86"):
+            with self.subTest(move=move), self.assertRaisesRegex(SystemExit, "during preflight"):
+                self.run_gate(move=move)
 
     def test_old_merge_base_rejected(self):
         with self.assertRaises(SystemExit):

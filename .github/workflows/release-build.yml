@@ -49,6 +49,10 @@ jobs:
       VERSION_CODE: ${{ inputs.version_code }}
       BUILD_WORKFLOW: 'play-internal.yml'
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Gate release batch, main SHA and required CI
         env:
           GH_TOKEN: ${{ github.token }}
@@ -87,6 +91,8 @@ jobs:
               if not matching: refuse("Missing manual final Android QA for exact main: "+name)
               latest=max(matching,key=lambda r:(r.get("run_number",0),r.get("run_attempt",0),r.get("id",0)))
               if latest.get("status")!="completed" or latest.get("conclusion")!="success": refuse("Manual final Android QA did not succeed: "+name)
+              from scripts.ops09.internal_release_pipeline import verify_final_run
+              verify_final_run(latest, api, repo, sha)
               print("Verified manually executed final Android QA: "+name)
           if True and not re.fullmatch(r"[1-9]\d{0,9}", os.environ["VERSION_CODE"]): refuse("Positive version_code input required")
           if False and not re.fullmatch(r"v[0-9]+(?:\.[0-9]+){1,3}(?:[-.][A-Za-z0-9]+)*",os.environ["RELEASE_TAG"]): refuse("Exact release_tag required for PetWorld")
