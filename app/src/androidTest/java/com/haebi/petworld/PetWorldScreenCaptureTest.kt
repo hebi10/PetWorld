@@ -250,7 +250,7 @@ class PetWorldScreenCaptureTest {
                 }
                 shot(folder, "S16-profile-manager")
                 tap("삭제 내용 확인")
-                mustSee("프로필을 삭제하시겠습니까?")
+                mustSee("프로필 삭제 확인")
                 shot(folder, "S33-profile-delete-dialog")
                 tap("취소")
             }

@@ -1035,7 +1035,7 @@ internal fun PetWorldApp(
     }
 
     if (backupUi.reviewReminders && ready && !restoring) {
-        ReminderReview(petState.activeProfiles, routines, today, onChange, retryRoutines) {
+        ReminderReview(petState.activeProfiles, routines, allDue, now, zone, onChange, retryRoutines) {
             backupUi.reviewReminders = false
         }
     }

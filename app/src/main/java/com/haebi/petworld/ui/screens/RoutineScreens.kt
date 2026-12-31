@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -61,7 +62,7 @@ internal fun RoutineState.selectedSuggestions(pet: PetProfile, keys: List<String
 
 @Composable
 internal fun ReminderReview(
-    pets: List<PetProfile>, state: RoutineState, today: LocalDate,
+    pets: List<PetProfile>, state: RoutineState, due: List<CareDue>, now: Instant, zone: ZoneId,
     change: ChangeRoutine, retry: () -> Unit, close: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -82,13 +83,13 @@ internal fun ReminderReview(
             pending = null
         }
     }
-    val candidates = remember(pets, state, today) {
-        pets.flatMap { pet ->
+    val next = remember(due, now) { nextRestoredReminders(due, now) }
+    val candidates = remember(pets, state, next, now, zone) {
+        pets.filterNot { it.isArchived }.flatMap { pet ->
             schedulesFor(pet, state.rows).filter { row ->
                 row.notify && !row.confirmed && !row.paused &&
-                    (row.weekdays != 0 || row.startDate >= today.toString()) &&
-                    (row.source?.takeIf { it.startsWith("health@") }?.substringAfter('@') ?: "9999-12-31") >= today.toString()
-            }.sortedWith(compareBy({ it.startDate }, { it.time })).map { pet.identity(pets) to it }
+                    ((pet.id to row.id) in next || (row.weekdays != 0 && row.hasDatesBeyondWindow(now, zone)))
+            }.sortedBy { next[pet.id to it.id]?.dueAt ?: Long.MAX_VALUE }.map { pet.identity(pets) to it }
         }
     }
     AlertDialog(
@@ -106,12 +107,19 @@ internal fun ReminderReview(
                     candidates.isEmpty() -> item { Text("다시 설정할 알림이 없어요.") }
                     else -> items(candidates, key = { it.second.id }) { (name, row) ->
                         Text(name + if (row.isHealthAlarm()) " · 건강수첩" else " · 돌봄")
-                        Text("${row.title} · ${row.startDate} · ${row.time}")
+                        val upcoming = next[row.petId to row.id]?.let {
+                            val local = Instant.ofEpochMilli(it.dueAt).atZone(zone)
+                            "다음 알림 ${local.toLocalDate()} ${local.toLocalTime().withSecond(0).withNano(0)}"
+                        } ?: "이후 반복 일정부터 알림을 받아요."
+                        Text("${row.title} · ${repeatLabel(row.weekdays)}")
+                        Text(upcoming)
                         PetSecondaryButton("이 알림 켜기", {
                             error = null
                             pending = row
                             request()
-                        }, Modifier.fillMaxWidth(), pending == null)
+                        }, Modifier.fillMaxWidth().semantics {
+                            contentDescription = "$name ${row.title} $upcoming 알림 켜기"
+                        }, pending == null)
                     }
                 }
             }

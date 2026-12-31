@@ -79,6 +79,14 @@ internal fun upcomingCare(
     return result.sortedWith(compareBy({ it.dueAt }, { it.routine.id }))
 }
 
+// Each row grants consent for one routine, not for every date in the preview window.
+internal fun nextRestoredReminders(due: List<CareDue>, now: Instant): Map<Pair<String, String>, CareDue> =
+    due.asSequence()
+        .filter { it.routine.notify && !it.routine.confirmed && !it.routine.paused &&
+            it.dueAt > now.toEpochMilli() && it.occurrence?.notifiedAt == null }
+        .distinctBy { it.routine.petId to it.routine.id } // upcomingCare is sorted by actual deadline.
+        .associateBy { it.routine.petId to it.routine.id }
+
 internal fun RoutineEntity.keepPendingConsent(previous: RoutineEntity?, edited: Boolean): RoutineEntity {
     if (edited || notify || previous == null || !previous.notify || previous.confirmed || previous.paused) return this
     if (id != previous.id || petId != previous.petId || source != previous.source ||
