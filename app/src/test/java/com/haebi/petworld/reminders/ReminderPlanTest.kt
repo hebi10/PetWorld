@@ -45,6 +45,23 @@ class ReminderPlanTest {
         }
     }
 
+    @Test fun restorePermissionAndRebootCannotArmAnotherPetOrRepeatDelivery() {
+        val other = pet.copy(id = "other")
+        val pets = listOf(pet, other)
+        val blocked = task.copy(id = "second", petId = other.id, confirmed = false)
+        val disabled = listOf(task.copy(confirmed = false), blocked)
+        assertTrue(plan(schedules = disabled, pets = pets).arm.isEmpty())
+        val chosen = listOf(task, blocked)
+        assertTrue(plan(schedules = chosen, pets = pets, permitted = false).arm.isEmpty())
+        val enabled = plan(schedules = chosen, pets = pets)
+        val reboot = plan(schedules = chosen, pets = pets, armed = enabled.arm)
+        assertEquals(1, reboot.arm.size)
+        val first = plan(due, chosen, pets, armed = reboot.arm, alarm = true)
+        assertEquals(task.id, first.deliver.single().routine.id)
+        val sent = existing.copy(notifiedAt = due.toEpochMilli())
+        assertTrue(plan(due, chosen, pets, listOf(sent), reboot.arm, alarm = true).deliver.isEmpty())
+    }
+
     @Test fun onlyArmedAlarmsDeliverAndResumingCannotSwallowAnInexactAlarm() {
         val first = plan()
         assertEquals(due.toEpochMilli(), first.nextAt)

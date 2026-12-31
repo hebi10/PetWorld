@@ -600,10 +600,14 @@ fun PetManagerScreen(
                             enabled = pendingId == null,
                         ) { Text("수정") }
                     }
-                    Row(
+                    val stacked = useCompactPetLayout(
+                        LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale,
+                    )
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
+                        maxItemsInEachRow = if (stacked) 1 else 2,
                         horizontalArrangement = Arrangement.spacedBy(PetSpacing.small),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(PetSpacing.xSmall),
                     ) {
                         PetSecondaryButton(
                             label = if (pet.isArchived) "보관 해제" else "프로필 보관",
@@ -626,7 +630,8 @@ fun PetManagerScreen(
                             },
                         )
                         TextButton(
-                            modifier = Modifier.semantics { contentDescription = "$identity 삭제 내용 확인" },
+                            modifier = (if (stacked) Modifier.fillMaxWidth() else Modifier)
+                                .semantics { contentDescription = "$identity 삭제 내용 확인" },
                             enabled = pendingId == null && recordsLoaded,
                             onClick = {
                                 deletePet = pet
@@ -651,11 +656,11 @@ fun PetManagerScreen(
         AlertDialog(
             onDismissRequest = { if (pendingId == null) { deletePet = null; deleteStage = 0 } },
             title = {
-                Text(if (deleteStage == 1) "프로필을 삭제하시겠습니까?" else "최종 삭제 확인")
+                Text(if (deleteStage == 1) "프로필 삭제 확인" else "최종 삭제 확인")
             },
             text = {
                 Text(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier.verticalScroll(androidx.compose.runtime.key(deleteStage) { rememberScrollState() }),
                     text = if (!recordsLoaded) "건수를 불러올 때까지 삭제할 수 없어요."
                     else buildString {
                         append(target.identity(profiles))

@@ -50,6 +50,21 @@ class RoutineTest {
         assertEquals(2, next.count { it.dueAt == first.dueAt + 86400000 })
     }
 
+    @Test fun restoredReminderUsesTheNextUnfinishedOccurrenceAndNeverOptsInAnotherPet() {
+        val pending = routine.copy(notify = true, confirmed = false)
+        val first = list(pending).first()
+        val done = OccurrenceEntity(pet.id, routine.id, first.scheduledAt, "DONE", routine.title)
+        val next = nextRestoredReminders(list(pending, events = listOf(done)), now)
+        assertEquals(1, next.size)
+        assertEquals("2026-12-22T09:30", next.getValue(pet.id to routine.id).scheduledAt)
+        assertNull(next["other" to routine.id])
+        assertTrue(nextRestoredReminders(list(pending.copy(confirmed = true)), now).isEmpty())
+        assertTrue(nextRestoredReminders(list(pending.copy(weekdays = 0)), now.plusSeconds(1800)).isEmpty())
+        val delayed = done.copy(status = "PENDING", snoozeUntil = first.dueAt + 600000)
+        val waiting = nextRestoredReminders(list(pending, events = listOf(delayed)), now)
+        assertEquals(delayed.snoozeUntil, waiting.getValue(pet.id to routine.id).dueAt)
+    }
+
     @Test fun fixedAppointmentsKeepTheirInstantWhenUserTravels() {
         val visit = routine.copy(weekdays = 0, zoneId = "Asia/Seoul")
         assertEquals(list(visit).single().dueAt,
