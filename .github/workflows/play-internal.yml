@@ -73,7 +73,7 @@ jobs:
           test "$OPS01_RELEASE_APPROVED" = true
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Require exact main source and successful build job
@@ -82,6 +82,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLAY_REQUESTED_MODE: ${{ inputs.mode }}
         run: python3 scripts/play/source.py
+      - name: Verify all required device jobs before signing
+        if: steps.source.outputs.release_mode == 'build'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -c 'from scripts.ops09.internal_release_pipeline import verify_latest_final_qa; verify_latest_final_qa()'
 
   gates:
     needs: source

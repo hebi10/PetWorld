@@ -40,7 +40,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify and record tested commit
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          test "$actual" = "$EXPECTED"
+          echo "Tested commit: $actual" >> "$GITHUB_STEP_SUMMARY"
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -58,7 +66,18 @@ jobs:
           "$SDK_MANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37.0" "build-tools;36.0.0"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
       - name: Compile screenshot test
+        if: github.workflow != 'PetWorld final Android QA'
         run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Download this run's verified debug APK pair
+        if: github.workflow == 'PetWorld final Android QA'
+        uses: actions/download-artifact@v4
+        with:
+          name: device-apks-${{ github.sha }}
+      - name: Verify source and both APKs
+        if: github.workflow == 'PetWorld final Android QA'
+        run: |
+          test "$(cat apk.commit)" = "$(git rev-parse HEAD)"
+          sha256sum app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk | diff -u apk.sha256 -
       - name: Enable KVM
         run: |
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
